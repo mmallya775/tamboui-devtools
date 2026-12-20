@@ -83,7 +83,11 @@ public final class DevSession {
         try (DirectoryWatcher watcher = new DirectoryWatcher(
                         "tamboui-dev-sources", watched, Duration.ofMillis(50), this::onSourcesChanged)
                 .start()) {
-            build.warmUp();
+            Thread warmUp = build.warmUp();
+            if (build.runsAnnotationProcessors()) {
+                // Let processors load (and print any JDK warnings) before the app owns the terminal.
+                warmUp.join(5_000);
+            }
             int exitCode;
             while (true) {
                 Files.deleteIfExists(restartMarker());

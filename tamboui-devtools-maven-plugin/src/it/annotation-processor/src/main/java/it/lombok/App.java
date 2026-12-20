@@ -6,6 +6,7 @@ import java.nio.file.Path;
 /** Edits a Lombok-using source while the dev session runs, then reports what the session did. */
 public class App {
     public static void main(String[] args) throws Exception {
+        System.out.println("IT app started"); // from here on the app owns the terminal
         Path source = Path.of("src/main/java/it/lombok/Greeter.java");
         Path status = Path.of("target/tamboui-dev/compile.status");
         Files.writeString(source, Files.readString(source).replace("\"v1 \"", "\"v2 \""));

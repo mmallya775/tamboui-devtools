@@ -50,7 +50,13 @@ final class IncrementalBuild {
      * Compiles a throwaway class in the background, so that javac's classes are loaded and
      * JIT-compiled before the first real save instead of during it.
      */
-    void warmUp() {
+    /**
+     * Compiles a throwaway class in the background, so the first real compile doesn't pay for
+     * loading javac (and any annotation processors).
+     *
+     * @return the warm-up thread
+     */
+    Thread warmUp() {
         Thread thread = new Thread(
                 () -> {
                     try {
@@ -69,6 +75,21 @@ final class IncrementalBuild {
         thread.setDaemon(true);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
+        return thread;
+    }
+
+    /**
+     * Whether compiles run annotation processors. Processors load into this JVM and may print
+     * one-time JDK warnings (Lombok: sun.misc.Unsafe), which must not land on the app's screen.
+     */
+    boolean runsAnnotationProcessors() {
+        return config.compilerArgs.stream()
+                .anyMatch(arg -> arg.equals("-processorpath")
+                        || arg.equals("--processor-path")
+                        || arg.equals("--processor-module-path")
+                        || arg.equals("-processor")
+                        || arg.equals("-proc:full")
+                        || arg.equals("-proc:only"));
     }
 
     /**
