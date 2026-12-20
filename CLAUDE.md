@@ -43,6 +43,20 @@ python3 tools/compat_matrix.py      # unit tests against other TamboUI releases 
   `@Execution(CONCURRENT)` (`src/test/resources/junit-platform.properties`). Give every test its
   own `@TempDir`; a test that changes JVM-wide state (system properties, `DevState`) must declare
   it with `@ResourceLock`. Wait for conditions with a deadline, never for a fixed time.
+- Coverage: JaCoCo is not in the poms; run it from the command line. Attaching its agent through
+  `JAVA_TOOL_OPTIONS` reaches every JVM of the build: the test JVMs, the app JVMs of the `*IT`
+  tests, the CLI supervisors, and the invoker ITs' Maven builds and apps.
+  ```bash
+  mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.agent:0.8.14:jar:runtime -DoutputDirectory=/tmp/jacoco
+  mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.cli:0.8.14:jar:nodeps -DoutputDirectory=/tmp/jacoco
+  JAVA_TOOL_OPTIONS="-javaagent:/tmp/jacoco/org.jacoco.agent-0.8.14-runtime.jar=destfile=/tmp/jacoco/all.exec,append=true,includes=io.github.mmallya775.tamboui.devtools.*" mvn install
+  java -jar /tmp/jacoco/org.jacoco.cli-0.8.14-nodeps.jar report /tmp/jacoco/all.exec \
+    --classfiles tamboui-devtools/target/classes --classfiles tamboui-devtools-maven-plugin/target/classes \
+    --sourcefiles tamboui-devtools/src/main/java --sourcefiles tamboui-devtools-maven-plugin/src/main/java \
+    --html /tmp/jacoco/html
+  ```
+  Not counted: JVMs killed with SIGKILL (some `SupervisorProcessIT` cases) write no data, a line
+  ending in `System.exit` shows as missed, and the generated `HelpMojo` is in the report.
 - `examples/` is **not** a reactor module. It uses the *installed* plugin, so run `mvn install`
   before trying a change there.
 - Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
@@ -106,7 +120,8 @@ tamboui-devtools-maven-plugin/        Maven plugin, goal prefix tamboui-dev (plu
     Arguments.java                    splits tamboui.args / tamboui.jvmArgs respecting quotes
     ResourceRoots.java                resource dirs safe to copy raw (not filtered, no targetPath)
   src/it/                             invoker ITs: run-app, multi-module, annotation-processor,
-                                      autodetect-main, ambiguous-main
+                                      processor-managed-version, processor-without-version,
+                                      preview-features, autodetect-main, ambiguous-main
 examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
 examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
 examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
