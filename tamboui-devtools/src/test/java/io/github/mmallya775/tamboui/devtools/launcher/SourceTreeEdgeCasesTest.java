@@ -43,6 +43,32 @@ class SourceTreeEdgeCasesTest {
     }
 
     @Test
+    void constantChangeReachesUsersInALinkedSourceFolder() throws Exception {
+        // The watcher follows linked folders, so files there are compiled on save; classes there
+        // that inlined a changed constant must be recompiled too.
+        Path shared = Files.createDirectories(project.resolve("shared/q"));
+        Files.createSymbolicLink(src.resolve("q"), shared);
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"old\"; }");
+        // A case label: the constant is inlined and no reference to Theme is left in View.class.
+        write("q/View.java", """
+            package q;
+            public class View {
+                public static String title(String s) {
+                    switch (s) { case p.Theme.TITLE: return "match"; default: return "none"; }
+                }
+            }
+            """);
+        save("p/Theme.java", "q/View.java");
+        assertEquals("match", call("q.View", "title", "old"));
+
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"new\"; }");
+        save("p/Theme.java");
+
+        assertTrue(status().startsWith("OK"), status());
+        assertEquals("match", call("q.View", "title", "new"), "q.View still has the old inlined constant");
+    }
+
+    @Test
     void unreadableUnrelatedSourceDoesNotBreakCompiling() throws Exception {
         write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"old\"; }");
         write("p/View.java", "package p; public class View { public static String title() { return Theme.TITLE; } }");
@@ -98,6 +124,13 @@ class SourceTreeEdgeCasesTest {
         try (URLClassLoader loader =
                 new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
             return loader.loadClass(className).getMethod(method).invoke(null);
+        }
+    }
+
+    private Object call(String className, String method, String arg) throws Exception {
+        try (URLClassLoader loader =
+                new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+            return loader.loadClass(className).getMethod(method, String.class).invoke(null, arg);
         }
     }
 }
