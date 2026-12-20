@@ -16,7 +16,7 @@ Prints one line per kind, in a stable format meant for comparing runs (before/af
 The screen is polled every --poll-ms, so results are accurate to about that much. One warm-up
 round of each kind runs first and isn't counted. Exits with 1 if a reload never showed up.
 """
-import argparse, os, statistics, sys, time
+import argparse, os, random, statistics, sys, time
 
 sys.dont_write_bytecode = True  # no __pycache__ in tools/
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +24,10 @@ import ttylib
 from ttylib import START_TIMEOUT, App, Failed
 
 SETTLE = 0.5  # pause between rounds, so the debounce, badge and repaint of the last one are over
+# Plus a random part. TamboUI's input thread sits in 100 ms terminal reads, and the app can only exit
+# once the current one ends. With a fixed pause every round would hit the same point of that cycle
+# and the restart times would be all short or all long instead of their real average.
+JITTER = 0.1
 
 
 def timed(app, edit, expected, timeout):
@@ -32,7 +36,7 @@ def timed(app, edit, expected, timeout):
     edit()
     app.wait(lambda t: expected in t, repr(expected), timeout)
     took = time.monotonic() - start
-    app.session.pump(SETTLE)
+    app.session.pump(SETTLE + random.uniform(0, JITTER))
     return took
 
 
