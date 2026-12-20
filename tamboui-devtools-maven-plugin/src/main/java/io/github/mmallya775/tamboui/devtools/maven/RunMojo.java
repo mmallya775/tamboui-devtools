@@ -53,33 +53,35 @@ public class RunMojo extends AbstractMojo {
     private final RepositorySystem repositorySystem;
 
     /**
-     * Main class of the app. Defaults to the {@code exec.mainClass} property, the {@code mainClass}
-     * configured for exec-maven-plugin or the manifest {@code mainClass} of maven-jar-plugin. If none
-     * is set and the compiled classes contain exactly one main method, that class is used.
+     * Main class of the app. If not set, the first of these is used: {@code -Dexec.mainClass} on the
+     * command line, the {@code exec.mainClass} property of the pom, exec-maven-plugin's
+     * {@code mainClass}, maven-jar-plugin's manifest {@code mainClass}. If none is set either and the
+     * compiled classes contain exactly one class with a main method, that class is used.
      */
     @Parameter(property = "tamboui.mainClass")
     private String mainClass;
 
-    /** Program arguments. */
+    /** Program arguments, one per element, e.g. {@code <argument>--demo</argument>}. */
     @Parameter
     private List<String> arguments = new ArrayList<>();
 
     /**
-     * Program arguments as one string, e.g. {@code -Dtamboui.args="--demo x"}. Quotes group words:
-     * {@code -Dtamboui.args="--title 'Hello world'"}.
+     * Program arguments as one string, added after {@code arguments}, e.g.
+     * {@code -Dtamboui.args="--demo x"}. Split at spaces; quotes group words like in a shell:
+     * {@code -Dtamboui.args="--title 'Hello world'"} passes two arguments.
      */
     @Parameter(property = "tamboui.args")
     private String commandlineArgs;
 
-    /** Extra JVM options for the app. */
+    /** Extra JVM options for the app, one per element, e.g. {@code <jvmArgument>-Xmx1g</jvmArgument>}. */
     @Parameter
     private List<String> jvmArguments = new ArrayList<>();
 
-    /** Extra JVM options as one string, split like {@code tamboui.args}. */
+    /** Extra JVM options as one string, added after {@code jvmArguments} and split like {@code tamboui.args}. */
     @Parameter(property = "tamboui.jvmArgs")
     private String commandlineJvmArgs;
 
-    /** Environment variables for the app. */
+    /** Extra environment variables for the app, e.g. {@code <NO_COLOR>1</NO_COLOR>}. */
     @Parameter
     private Map<String, String> environmentVariables = Map.of();
 
@@ -87,11 +89,11 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.workingDirectory", defaultValue = "${project.basedir}")
     private File workingDirectory;
 
-    /** Where logs, saved state and control files of the session live. */
+    /** Where the session keeps its log ({@code dev.log}), saved state and control files. */
     @Parameter(property = "tamboui.sessionDirectory", defaultValue = "${project.build.directory}/tamboui-dev")
     private File sessionDirectory;
 
-    /** Try to hot swap changed classes before falling back to a restart. */
+    /** Hot swap changed classes when the JVM allows it; {@code false} restarts the app on every change. */
     @Parameter(property = "tamboui.hotswap", defaultValue = "true")
     private boolean hotswap;
 
@@ -110,7 +112,7 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.restoreState", defaultValue = "true")
     private boolean restoreState;
 
-    /** Add JVM options that make restarts faster (C1 only, CDS). */
+    /** Add JVM options that make restarts faster: {@code -XX:TieredStopAtLevel=1 -Xshare:auto}. */
     @Parameter(property = "tamboui.fastStartup", defaultValue = "true")
     private boolean fastStartup;
 
@@ -129,14 +131,18 @@ public class RunMojo extends AbstractMojo {
     private String encoding;
 
     /**
-     * Extra javac options for recompiled sources, on top of those taken from maven-compiler-plugin
-     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release,
-     * {@code proc}, {@code annotationProcessors} and {@code annotationProcessorPaths}).
+     * Extra javac options for recompiled sources, one per element (e.g. {@code <arg>-Xlint</arg>}), on
+     * top of those taken from maven-compiler-plugin ({@code parameters}, {@code enablePreview},
+     * {@code compilerArgs}, source/target/release, {@code proc}, {@code annotationProcessors} and
+     * {@code annotationProcessorPaths}).
      */
     @Parameter
     private List<String> compilerArgs = new ArrayList<>();
 
-    /** Java executable to run the app with. Defaults to the one running Maven. */
+    /**
+     * Java executable to run the app with, e.g. a JetBrains Runtime's {@code bin/java} for full
+     * structural hot swap. Defaults to the one running Maven.
+     */
     @Parameter(property = "tamboui.java")
     private File javaExecutable;
 
