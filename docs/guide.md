@@ -1,0 +1,222 @@
+# TamboUI DevTools user guide
+
+The [README](../README.md) covers the basics. This guide has the details.
+
+- [Installation](#installation)
+- [Daily workflow](#daily-workflow)
+- [What is hot-swapped and what restarts](#what-is-hot-swapped-and-what-restarts)
+- [Keeping state: `DevState`](#keeping-state-devstate)
+- [Configuration](#configuration)
+- [Compiler settings](#compiler-settings)
+- [Multi-module projects](#multi-module-projects)
+- [Gradle](#gradle)
+- [Other build tools: the CLI](#other-build-tools-the-cli)
+- [Troubleshooting](#troubleshooting)
+- [How it works](#how-it-works)
+
+## Installation
+
+DevTools isn't on Maven Central yet. Build and install it into your local Maven repository:
+
+```bash
+git clone <this repository>
+cd tamboui-devtools
+mvn install            # add -DskipTests for a faster build
+```
+
+Run this again whenever you pull or change DevTools itself.
+
+Then add the plugin to your app (see the README). `DevState` additionally needs the runtime
+artifact. It has no dependencies of its own, and `optional` keeps it out of projects that depend
+on yours:
+
+```xml
+<dependency>
+    <groupId>cloud.mallya</groupId>
+    <artifactId>tamboui-devtools</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <optional>true</optional>
+</dependency>
+```
+
+## Daily workflow
+
+1. Open a terminal. In IntelliJ, use the *Terminal* tool window. An IntelliJ *Run* configuration
+   doesn't give the app a TTY, and the plugin warns about that.
+2. Run `mvn tamboui-dev:run`. It compiles the project first; `mvn compile` beforehand isn't needed.
+3. Edit and save. DevTools compiles saved files itself, so any editor works. IntelliJ saves
+   automatically when it loses focus; press Ctrl+S to save right away. IntelliJ's own
+   *Build Project* (Ctrl+F9) works too, since it writes to the same `target/classes`.
+4. Quit the app the normal way (for example `q`) to end the session. If the app crashes, the
+   session waits for your next change and then starts it again; press Ctrl+C to stop it instead.
+
+While the app runs, all DevTools messages go to `target/tamboui-dev/dev.log`, because the
+terminal belongs to your app. To watch them, run `tail -f target/tamboui-dev/dev.log` in a
+second terminal.
+
+## What is hot-swapped and what restarts
+
+| You change | What happens | State |
+|---|---|---|
+| Body of a method or lambda: render code, layout, strings, colours, constraints, event handling | hot swap, then repaint | kept, untouched |
+| A class that isn't loaded yet, or a brand-new class | loaded fresh when first used | kept |
+| A `static final` constant, or a method signature other files use | those files are recompiled too, then hot swap or restart | kept, or via `DevState` |
+| Added or removed fields or methods, records, enums, supertypes | restart | via `DevState` |
+| Resources (`src/main/resources`, e.g. `.tcss`) | copied, then restart | via `DevState` |
+| A compile error | nothing; the badge shows it until that file compiles; the app keeps running | kept |
+| The app crashes or exits with an error | waits for your next good change, then starts the app again | via `DevState` |
+| `pom.xml` or dependencies | not picked up: stop the session and start it again | |
+
+Hot swap uses the JVM's standard class redefinition, which only replaces method bodies. Three
+consequences:
+
+- Static initializers and field initializers don't run again after a swap.
+- New code runs the next time a method is *called*. A loop already running inside an old method
+  keeps running the old code.
+- If render code throws, TamboUI shows its error screen. Saving the fix swaps it in and takes the
+  app straight back to normal.
+
+Temporary files that editors create (Vim swap files, Emacs lock files, IntelliJ safe-write files,
+backups, `.DS_Store`) are ignored.
+
+## Keeping state: `DevState`
+
+```java
+class AppState implements Serializable {
+    int selected;
+    List<String> items = new ArrayList<>();
+}
+
+AppState state = DevState.retain("app", AppState::new);   // mutate it freely
+```
+
+- In dev mode, every retained object is saved when the app stops and handed back by `retain` on
+  the next start.
+- Outside dev mode (`java -jar`, tests), `retain` returns `AppState::new`'s result and nothing is
+  written.
+- You can keep editing the state class. Values are matched to the current class field by field:
+  fields added since the save start at `0` / `false` / `null`, because constructors and field
+  initializers don't run when a value is restored. Removed fields are ignored. If a value can't be
+  read at all (for example a field changed type), `retain` returns the initial value.
+- For immutable state (records) that you replace rather than mutate, call
+  `DevState.put("app", newState)` after each change.
+- Saved state is deleted when the dev session ends.
+
+## Configuration
+
+Everything is optional except the main class. Each setting can go in the plugin's
+`<configuration>` or be passed with `-D` on the command line.
+
+| Parameter | Property | Default | Description |
+|---|---|---|---|
+| `mainClass` | `tamboui.mainClass` | `exec.mainClass`, or exec plugin's `mainClass` | Main class of the app |
+| `arguments` | `tamboui.args` (space-separated) | | Program arguments |
+| `jvmArguments` | `tamboui.jvmArgs` (space-separated) | | JVM options for the app |
+| `environmentVariables` | | | Extra environment variables |
+| `workingDirectory` | `tamboui.workingDirectory` | `${project.basedir}` | Working directory of the app |
+| `hotswap` | `tamboui.hotswap` | `true` | `false` = always restart |
+| `restartOnResourceChange` | `tamboui.restartOnResourceChange` | `true` | Restart when resources change |
+| `overlay` | `tamboui.overlay` | `true` | Draw the status badge |
+| `fastStartup` | `tamboui.fastStartup` | `true` | Add `-XX:TieredStopAtLevel=1 -Xshare:auto` for faster restarts |
+| `release` | `tamboui.release` | from maven-compiler-plugin | `--release` used when recompiling |
+| `compilerArgs` | | | Extra `javac` options, added to those of maven-compiler-plugin |
+| `javaExecutable` | `tamboui.java` | Maven's JDK | `java` used to run the app |
+| `sessionDirectory` | `tamboui.sessionDirectory` | `target/tamboui-dev` | Log, saved state, control files |
+| `skip` | `tamboui.skip` | `false` | Skip the goal |
+
+Example: `mvn tamboui-dev:run -Dtamboui.args="--theme dark" -Dtamboui.hotswap=false`
+
+Only one dev session can run per project at a time; a second one stops with a message.
+
+## Compiler settings
+
+Saved files are recompiled with the same settings as your normal build. These are taken from
+`maven-compiler-plugin`: `release`, `source`/`target`, `parameters`, `enablePreview`,
+`compilerArgs` and `compilerArgument`, read from its configuration or the `maven.compiler.*`
+properties. With `enablePreview`, the app's JVM also gets `--enable-preview` automatically.
+
+Not carried over:
+
+- **Annotation processors** (`annotationProcessorPaths`). javac 23+ doesn't run processors
+  implicitly; add `<compilerArgs><arg>-proc:full</arg></compilerArgs>` to the DevTools plugin if
+  your processors are on the classpath.
+- **Resource filtering** (`<filtering>true</filtering>`) isn't applied to resources copied in dev
+  mode.
+
+## Multi-module projects
+
+Run the goal for your app module:
+
+```bash
+mvn tamboui-dev:run -pl app -am
+```
+
+Modules with `pom` packaging and modules without a main class (your libraries) are skipped.
+
+- Sources of the **app module** are watched and recompiled when you save.
+- Classes of **other modules** are hot-swapped when they are rebuilt, for example by IntelliJ's
+  *Build Project* (Ctrl+F9). Saving their sources alone doesn't recompile them.
+
+## Gradle
+
+Gradle runs tasks inside its daemon, which has no TTY, so a TUI can't run inside a Gradle task.
+Instead, a small task writes a Java argument file, and you start the session with `java`:
+
+```bash
+./gradlew tambouiDev          # compiles and writes build/tamboui-dev.args
+java @build/tamboui-dev.args  # run in a terminal
+```
+
+Copy the `tambouiDev` task and the `tambouiDev` configuration from
+[`examples/counter-app/build.gradle.kts`](../examples/counter-app/build.gradle.kts) and set your
+main class. The compiler settings from your Gradle build aren't read; pass them with
+`--release` / `--compiler-arg` in the task.
+
+## Other build tools: the CLI
+
+The supervisor is a plain Java program inside the `tamboui-devtools` jar:
+
+```bash
+java -cp tamboui-devtools-0.1.0-SNAPSHOT.jar cloud.mallya.tamboui.devtools.launcher.DevLauncher \
+    --main com.example.App \
+    --classes target/classes \
+    --classpath "target/classes:<dependency jars>" \
+    --sources src/main/java --resources src/main/resources \
+    -- app arguments
+```
+
+Run it without arguments to list every option.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Nothing happens when I save | Check `target/tamboui-dev/dev.log`. Make sure the file was actually saved (Ctrl+S). |
+| "No interactive terminal detected", or a blank screen | Start it from a terminal, not an IDE Run configuration. |
+| "Another TamboUI dev session is already running" | Quit the other session, which may be in another terminal tab. |
+| A change shows up only after a restart | Expected for structural changes; see the table above. Code already running in a loop picks up the change only when the method is called again. |
+| F-keys or other keys don't reach the app | Your terminal or tmux may be taking them. |
+| Changed `pom.xml` or dependencies | Stop the session and start it again. |
+| Want structural changes swapped too | Not tested: a JVM with enhanced class redefinition (JetBrains Runtime with `-XX:+AllowEnhancedClassRedefinition`) may swap them. Set `tamboui.java` to that JVM and add the flag to `jvmArguments`. |
+
+## How it works
+
+```
+ terminal ─┬─ supervisor (the Maven JVM, or DevLauncher)
+           │    • watches the source and resource folders
+           │    • compiles saved .java files in-process (plus the files depending on changed
+           │      APIs or constants) and publishes them to target/classes only if all compile
+           │    • copies changed resources into target/classes
+           │    • writes target/tamboui-dev/compile.status and dev.log
+           │    • starts the app, and starts it again when asked to
+           │
+           └─ app JVM (inherits the TTY)   java -javaagent:tamboui-devtools.jar …
+                • the agent watches the classes folders
+                • changed classes → Instrumentation.redefineClasses → repaint
+                • refused (structural change) or resource changed →
+                    restart marker, TuiRunner.quit(), exit → supervisor relaunches
+```
+
+The app gets the real terminal because its process inherits the supervisor's stdin, stdout and
+stderr; that's also why the session has to be started from a terminal. For the internals, see
+[CLAUDE.md](../CLAUDE.md).
