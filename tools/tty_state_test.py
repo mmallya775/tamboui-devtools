@@ -100,6 +100,10 @@ class App:
     def pids(self):
         return re.findall(r"app started \(pid (\d+)\)", self.log_text())
 
+    def state_restored(self):
+        """Whether the agent logged a successful automatic state restore."""
+        return re.search(r"restored \d+ value\(s\) of the previous run's state", self.log_text()) is not None
+
     def runs_started(self):
         """How many runs have reached TuiRunner, i.e. own the terminal and draw."""
         return self.log_text().count("TuiRunner started")
@@ -108,7 +112,7 @@ class App:
         """Waits until a new run has taken over the terminal, then until predicate(screen) holds.
         Until then the screen still shows the old run's last frame."""
         self.wait(lambda t: self.runs_started() > runs_before, "the new run to take over the terminal", 60)
-        self.wait(predicate, what)
+        self.wait(lambda t: predicate(t) and self.state_restored(), what)
 
     def swaps(self):
         return self.log_text().count("hot-swapped")
@@ -262,7 +266,7 @@ def test_stateful(check):
         # The list items come from the field initializer edited above ("Item" -> "Entry"): the
         # edited code wins for them, while selections and offsets come back.
         check("stateful: structural edit restarts and restores lists, table and scroll",
-              len(app.pids()) > len(pid) and "restored" in app.log_text()
+              len(app.pids()) > len(pid) and app.state_restored()
               and after[0][1] == ["Entry 056"] and repr(after).replace("Entry", "Item") == repr(before),
               "".join(f"\n  tab {i}: {b} != {a}" for i, (b, a) in enumerate(zip(before, after)) if b != a)
               + "\n" + app.text())
@@ -357,9 +361,12 @@ def test_toolkit(check):
             return {**sn, "visible": sn["visible"][:1] + sn["visible"][-1:]}
 
         check("toolkit: structural edit restarts and restores list, text and focus",
-              len(app.pids()) > len(pid) and "restored" in app.log_text()
+              len(app.pids()) > len(pid) and app.state_restored()
               and window(snap) == window(before_restart), "".join(f"\n  {k}: {before_restart[k]} != {snap[k]}" for k in snap if snap[k] != before_restart[k])
               + "\n" + app.text())
+
+        check("toolkit: no JDK native-access warning on the terminal after the restart",
+              "restricted method" not in app.text(), app.text())
 
         app.session.send("\x03")
         code = app.session.finish()
