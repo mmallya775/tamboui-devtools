@@ -157,6 +157,7 @@ public final class DevSession {
         if (config.jvmArgs.stream().noneMatch(arg -> arg.startsWith("--enable-native-access"))) {
             args.add("--enable-native-access=ALL-UNNAMED");
         }
+        args.addAll(JavaRuntime.hotSwapOptions(config.javaExecutable, config.jvmArgs));
         args.addAll(config.jvmArgs);
         args.add("-classpath");
         args.add(String.join(

@@ -1,0 +1,371 @@
+package cloud.mallya.tamboui.devtools.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import cloud.mallya.tamboui.devtools.internal.SessionLayout;
+import cloud.mallya.tamboui.devtools.launcher.AgentJarLocator;
+import cloud.mallya.tamboui.devtools.testsupport.Javac;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Hot swaps of changes that add or remove methods, which standard HotSpot can't redefine as
+ * compiled, in a real JVM with the agent attached. Every swap must keep the process (same pid) and
+ * its state, and show the new behaviour.
+ */
+class StructuralSwapIT {
+
+    /** Prints the view, plus a lambda created once at startup (like a handler passed to tui.run). */
+    private static final String MAIN = """
+        package app;
+        public class Main {
+            public static void main(String[] args) throws Exception {
+                View view = new View();
+                java.util.function.Supplier<String> once = view.handler();
+                for (int i = 0; i < 1000; i++) {
+                    System.out.println(ProcessHandle.current().pid() + " " + view.render() + " | " + once.get());
+                    Thread.sleep(20);
+                }
+            }
+        }
+        """;
+
+    private static final String HANDLER =
+            "public java.util.function.Supplier<String> handler() { return () -> \"h\"; }";
+
+    private static String view(String body) {
+        return """
+            package app;
+            import java.util.*;
+            import java.util.stream.*;
+            public class View {
+            %s
+            }
+            """.formatted(body);
+    }
+
+    @TempDir
+    Path tmp;
+
+    private Path src;
+    private Path classes;
+    private Path session;
+    private Process process;
+    private String pid;
+    private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
+    private final List<String> seen = new ArrayList<>();
+
+    @AfterEach
+    void kill() {
+        if (process != null) {
+            process.destroyForcibly();
+        }
+    }
+
+    @Test
+    void addingAndRemovingALambdaIsSwapped() throws Exception {
+        start(view(HANDLER + """
+            public String render() { return String.join(",", List.of("a", "b")) + " v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            public String render() {
+                return List.of("a", "b").stream().map(s -> s.toUpperCase()).collect(Collectors.joining(",")) + " v2";
+            }
+            """), "A,B v2 | h");
+        swap(view(HANDLER + """
+            public String render() { return String.join("+", List.of("a", "b")) + " v3"; }
+            """), "a+b v3 | h");
+        assertLogged("hot swap kept the JVM's class shape");
+    }
+
+    @Test
+    void privateHelpersCanBeAddedEditedAndRemoved() throws Exception {
+        start(view(HANDLER + """
+            private int count;
+            public String render() { count++; return "v1"; }
+            """), " v1 | h");
+        // An instance helper using a private field (whose value must survive the swap), and a static one.
+        swap(view(HANDLER + """
+            private int count;
+            public String render() { count++; return label("v2"); }
+            private String label(String s) { return s + (count > 5 ? " counting" : " fresh") + suffix(); }
+            private static String suffix() { return "!"; }
+            """), "v2 counting! | h");
+        swap(view(HANDLER + """
+            private int count;
+            public String render() { count++; return label("v3"); }
+            private String label(String s) { return s + " edited" + suffix(); }
+            private static String suffix() { return "?"; }
+            """), "v3 edited? | h");
+        swap(view(HANDLER + """
+            private int count;
+            public String render() { count++; return "v4"; }
+            """), " v4 | h");
+    }
+
+    @Test
+    void lambdasCapturingLocalsAndThisInANewHelper() throws Exception {
+        start(view(HANDLER + """
+            private final String name = "view";
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            private final String name = "view";
+            public String render() { return lines(List.of("x", "y"), "-"); }
+            private String lines(List<String> items, String sep) {
+                String prefix = "<";
+                return items.stream().map(s -> prefix + s + ":" + name).map(this::close)
+                        .collect(Collectors.joining(sep));
+            }
+            private String close(String s) { return s + ">"; }
+            """), "<x:view>-<y:view> | h");
+    }
+
+    @Test
+    void helperWithLoopsBranchesAndExceptionHandling() throws Exception {
+        start(view(HANDLER + """
+            static class Row { final String name; Row(String n) { name = n; } }
+            private final List<Row> rows = List.of(new Row("a"), new Row("bb"), new Row("x"));
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            static class Row { final String name; Row(String n) { name = n; } }
+            private final List<Row> rows = List.of(new Row("a"), new Row("bb"), new Row("x"));
+            public String render() { return summary(rows); }
+            private String summary(List<Row> items) {
+                StringBuilder out = new StringBuilder();
+                for (Row r : items) {
+                    Object o = r.name.length() > 1 ? r : r.name;
+                    switch (r.name) {
+                        case "a" -> out.append('A');
+                        case "x" -> {
+                            try {
+                                Integer.parseInt(r.name);
+                            } catch (NumberFormatException e) {
+                                out.append("!");
+                            }
+                        }
+                        default -> out.append(o instanceof Row row ? row.name.toUpperCase() : "?");
+                    }
+                }
+                return out.toString();
+            }
+            """), " ABB! | h");
+    }
+
+    @Test
+    void addedConstantsAreInlined() throws Exception {
+        start(view(HANDLER + """
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            private static final String TITLE = "Title";
+            static final int WIDTH = 42;
+            public String render() { return TITLE + WIDTH; }
+            """), "Title42 | h");
+    }
+
+    @Test
+    void nestedClassCallingANewHelperOfItsOuterClass() throws Exception {
+        start(view(HANDLER + """
+            static class Row { String text() { return "row"; } }
+            private final Row row = new Row();
+            public String render() { return row.text(); }
+            """), " row | h");
+        swap(view(HANDLER + """
+            static class Row { String text() { return decorate("row"); } }
+            private final Row row = new Row();
+            public String render() { return row.text(); }
+            private static String decorate(String s) { return "[" + s + "]"; }
+            """), "[row] | h");
+    }
+
+    @Test
+    void lambdaObjectsOfAnAddedLambdaRunItsLaterEdits() throws Exception {
+        // The lambda added by the first swap is created once and cached; editing it again must reach
+        // the cached object, as a plain redefinition would.
+        start(view(HANDLER + """
+            private java.util.function.Supplier<String> cached;
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            private java.util.function.Supplier<String> cached;
+            public String render() { if (cached == null) cached = () -> "c2"; return cached.get(); }
+            """), " c2 | h");
+        swap(view(HANDLER + """
+            private java.util.function.Supplier<String> cached;
+            public String render() { if (cached == null) cached = () -> "c3"; return cached.get(); }
+            """), " c3 | h");
+    }
+
+    @Test
+    void classLoadedAfterTheSwapCanCallANewHelper() throws Exception {
+        start(view(HANDLER + """
+            static class Late { static String text() { return "late"; } }
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            static class Late { static String text() { return decorate("late"); } }
+            public String render() { return Late.text(); }
+            private static String decorate(String s) { return "(" + s + ")"; }
+            """), " (late) | h");
+        assertLogged("linked app/View$Late to methods added by hot swap");
+    }
+
+    @Test
+    void renumberedLambdasKeepTheirIdentity() throws Exception {
+        // The lambda in handler() is created once and kept by Main. Adding a lambda before it makes
+        // javac renumber it (lambda$handler$0 -> lambda$handler$1); the kept object must run the
+        // handler's new body, not the new lambda's.
+        start(view("""
+            public java.util.function.Supplier<String> handler() { return () -> "h1"; }
+            public String render() { return "v1"; }
+            """), " v1 | h1");
+        swap(view("""
+            private java.util.function.Supplier<String> extra() { return () -> "extra"; }
+            public java.util.function.Supplier<String> handler() { return () -> "h2"; }
+            public String render() { return "v2 " + extra().get(); }
+            """), "v2 extra | h2");
+        swap(view("""
+            public java.util.function.Supplier<String> handler() { return () -> "h3"; }
+            public String render() { return "v3"; }
+            """), " v3 | h3");
+    }
+
+    @Test
+    void ambiguousLambdaChangesNeverRunAnotherLambdasCode() throws Exception {
+        // One lambda edited and one added in the same method with the same signature: no way to tell
+        // which new lambda the kept object is. It keeps its old code rather than run the wrong one.
+        start(view("""
+            public java.util.function.Supplier<String> handler() {
+                java.util.function.Supplier<String> s = () -> "h1";
+                return s;
+            }
+            public String render() { return "v1"; }
+            """), " v1 | h1");
+        swap(view("""
+            public java.util.function.Supplier<String> handler() {
+                java.util.function.Supplier<String> pre = () -> "pre";
+                java.util.function.Supplier<String> s = () -> "h2" + pre.get();
+                return s;
+            }
+            public String render() { return "v2 " + handler().get(); }
+            """), "v2 h2pre | h1");
+    }
+
+    @Test
+    void addedFieldStillRestarts() throws Exception {
+        start(view(HANDLER + """
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            private int added = 1;
+            public String render() { return "v2" + added; }
+            """));
+        expectRestart("added field added");
+    }
+
+    @Test
+    void protectedMemberOfAnotherPackageInANewHelperRestarts() throws Exception {
+        // The companion isn't a subclass, so it can't reach AbstractList.modCount.
+        String list = "public int size() { return 0; } public String get(int i) { return null; }";
+        start(
+                view(HANDLER + list + """
+                    public String render() { return "v1"; }
+                    """)
+                        .replace("public class View", "public class View extends AbstractList<String>"),
+                " v1 | h");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER + list + """
+                    public String render() { return "v2" + mods(); }
+                    private int mods() { return modCount; }
+                    """)
+                        .replace("public class View", "public class View extends AbstractList<String>"));
+        expectRestart("protected member java.util.AbstractList.modCount");
+    }
+
+    // ----------------------------------------------------------------------------------------------
+
+    private void start(String viewSource, String expected) throws Exception {
+        src = tmp.resolve("src");
+        classes = tmp.resolve("classes");
+        session = Files.createDirectories(tmp.resolve("session"));
+        Javac.compile(src, classes, "app.View", viewSource);
+        Javac.compile(src, classes, "app.Main", MAIN);
+        Files.writeString(
+                session.resolve(SessionLayout.CONFIG_FILE),
+                SessionLayout.KEY_CLASSES_DIRS + "=" + classes.toString().replace("\\", "\\\\") + "\n");
+        process = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-javaagent:" + AgentJarLocator.locate(tmp) + "=" + session,
+                        "-cp",
+                        classes.toString(),
+                        "app.Main")
+                .redirectErrorStream(true)
+                .start();
+        Thread.ofVirtual().start(() -> {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                r.lines().forEach(lines::add);
+            } catch (Exception ignored) {
+                // process ended
+            }
+        });
+        pid = await(expected).split(" ")[0];
+    }
+
+    private void swap(String viewSource, String expected) throws Exception {
+        Javac.compile(src, classes, "app.View", viewSource);
+        String line = await(expected);
+        assertEquals(pid, line.split(" ")[0], "hot swap must not restart the JVM: " + log());
+        assertFalse(log().contains("restarting"), log());
+    }
+
+    private void expectRestart(String reason) throws Exception {
+        assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart: " + log());
+        assertTrue(Files.exists(session.resolve(SessionLayout.RESTART_MARKER)), "restart marker missing");
+        assertLogged("restarting: structural change");
+        assertLogged(reason);
+    }
+
+    private void assertLogged(String text) throws Exception {
+        String log = log();
+        assertTrue(log.contains(text), log);
+    }
+
+    private String log() throws Exception {
+        Path file = session.resolve(SessionLayout.LOG_FILE);
+        return Files.exists(file) ? Files.readString(file) : "";
+    }
+
+    private String await(String expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            String line = lines.poll(200, TimeUnit.MILLISECONDS);
+            if (line != null) {
+                seen.add(line);
+                if (line.endsWith(expected)) {
+                    return line;
+                }
+            }
+        }
+        List<String> tail = seen.subList(Math.max(0, seen.size() - 15), seen.size());
+        fail("never saw output ending with '" + expected + "'; last lines:\n" + String.join("\n", tail) + "\nlog:\n"
+                + log());
+        return null;
+    }
+}

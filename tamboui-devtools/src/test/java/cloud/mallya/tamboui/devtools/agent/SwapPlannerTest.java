@@ -1,0 +1,218 @@
+package cloud.mallya.tamboui.devtools.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.Analysis;
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.Built;
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.History;
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.MovedIndex;
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.MovedMethod;
+import cloud.mallya.tamboui.devtools.agent.SwapPlanner.Refusal;
+import cloud.mallya.tamboui.devtools.testsupport.Javac;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Class-file level checks of what {@link SwapPlanner} accepts and what it builds. */
+class SwapPlannerTest {
+
+    @TempDir
+    Path tmp;
+
+    private final AtomicInteger versions = new AtomicInteger();
+
+    private byte[] compile(String body) throws Exception {
+        Path dir = tmp.resolve("v" + versions.incrementAndGet());
+        String source = "package app;\nimport java.util.*;\nimport java.util.function.*;\n" + body;
+        Javac.compile(dir.resolve("src"), dir.resolve("out"), "app.View", source);
+        return Files.readAllBytes(dir.resolve("out/app/View.class"));
+    }
+
+    private static Analysis analyze(byte[] v1, byte[] v2) {
+        return SwapPlanner.analyze(History.loaded(v1), v2);
+    }
+
+    private static Built build(Analysis a) {
+        return SwapPlanner.build(
+                a,
+                MovedIndex.of(Map.of(a.host(), List.copyOf(a.moved().keySet()))),
+                CompanionAccess.ANY,
+                "app/View$$C",
+                ClassFile.of());
+    }
+
+    private static Set<String> members(byte[] bytes) {
+        ClassModel m = ClassFile.of().parse(bytes);
+        Set<String> s = new TreeSet<>();
+        m.methods()
+                .forEach(
+                        x -> s.add(x.methodName().stringValue() + x.methodType().stringValue()));
+        m.fields()
+                .forEach(x ->
+                        s.add(x.fieldName().stringValue() + " " + x.fieldType().stringValue()));
+        return s;
+    }
+
+    @Test
+    void bodyChangeKeepsTheShape() throws Exception {
+        Analysis a = analyze(
+                compile("public class View { String r() { return \"a\"; } }"),
+                compile("public class View { String r() { return \"b\"; } }"));
+        assertTrue(a.sameShape());
+    }
+
+    @Test
+    void addedLambdaMovesToTheCompanionAndTheHostKeepsItsShape() throws Exception {
+        byte[] v1 = compile("public class View { List<String> r(List<String> l) { return l; } }");
+        byte[] v2 = compile("""
+            public class View {
+                List<String> r(List<String> l) { return l.stream().map(s -> s + "!").toList(); }
+            }
+            """);
+        Analysis a = analyze(v1, v2);
+        assertFalse(a.sameShape());
+        assertEquals(1, a.moved().size());
+        MovedMethod m = a.moved().keySet().iterator().next();
+        assertTrue(m.name().startsWith("lambda$r$"), m.name());
+        assertTrue(m.isStatic());
+
+        Built built = build(a);
+        assertEquals(members(v1), members(built.hostBytes()));
+        assertNotNull(built.companionBytes());
+        Set<String> companion = members(built.companionBytes());
+        assertEquals(2, companion.size(), companion.toString()); // implementation + lambda bridge
+        assertTrue(linkerCalls(built.hostBytes(), "r").contains("lambda"), "lambda factory not relinked");
+    }
+
+    @Test
+    void instanceHelperTakesTheReceiverAsFirstParameter() throws Exception {
+        byte[] v1 = compile("public class View { int n; String r() { return \"\"; } }");
+        byte[] v2 = compile(
+                "public class View { int n; String r() { return f(); } private String f() { return \"\" + n; } }");
+        Analysis a = analyze(v1, v2);
+        MovedMethod m = a.moved().keySet().iterator().next();
+        assertEquals("f", m.name());
+        assertFalse(m.isStatic());
+        assertEquals("(Lapp/View;)Ljava/lang/String;", m.companionType().descriptorString());
+        Built built = build(a);
+        assertEquals(members(v1), members(built.hostBytes()));
+        assertTrue(linkerCalls(built.hostBytes(), "r").contains("call"));
+    }
+
+    @Test
+    void removedPrivateMethodsAreKeptForOldCallers() throws Exception {
+        byte[] v1 = compile("public class View { String r() { return f(); } private String f() { return \"f\"; } }");
+        byte[] v2 = compile("public class View { String r() { return \"\"; } }");
+        Analysis a = analyze(v1, v2);
+        assertEquals(1, a.keptMethods().size());
+        assertEquals(members(v1), members(build(a).hostBytes()));
+    }
+
+    @Test
+    void addedConstantsAreDropped() throws Exception {
+        byte[] v1 = compile("public class View { String r() { return \"\"; } }");
+        byte[] v2 = compile("public class View { private static final String T = \"t\"; String r() { return T; } }");
+        Analysis a = analyze(v1, v2);
+        assertEquals(Set.of("T"), a.droppedFields());
+        assertEquals(members(v1), members(build(a).hostBytes()));
+    }
+
+    @Test
+    void otherStructuralChangesAreRefused() throws Exception {
+        byte[] v1 = compile("public class View { String r() { return \"\"; } }");
+        assertThrows(
+                Refusal.class, () -> analyze(v1, compile("public class View { int x; String r() { return \"\"; } }")));
+        assertThrows(
+                Refusal.class,
+                () -> analyze(
+                        v1,
+                        compile("public class View { static final Object O = new Object(); String r() { return \"\"; }"
+                                + " }")));
+        assertThrows(
+                Refusal.class,
+                () -> analyze(v1, compile("public class View { String r() { return \"\"; } public void added() {} }")));
+        assertThrows(
+                Refusal.class,
+                () -> analyze(
+                        v1,
+                        compile("public class View { String r() { return \"\"; } private synchronized void s() {} }")));
+        byte[] withPublic = compile("public class View { String r() { return \"\"; } public void gone() {} }");
+        assertThrows(Refusal.class, () -> analyze(withPublic, v1));
+    }
+
+    @Test
+    void movedCodeCannotCallSuper() throws Exception {
+        byte[] v1 = compile("public class View { String r() { return \"\"; } }");
+        byte[] v2 = compile(
+                "public class View { String r() { return s(); } private String s() { return super.toString(); } }");
+        Refusal r = assertThrows(Refusal.class, () -> build(analyze(v1, v2)));
+        assertTrue(r.getMessage().contains("super"), r.getMessage());
+    }
+
+    @Test
+    void renumberedLambdasGetTheirJvmNamesBack() throws Exception {
+        byte[] v1 = compile("""
+            public class View {
+                Supplier<String> handler() { return () -> "h1"; }
+            }
+            """);
+        byte[] v2 = compile("""
+            public class View {
+                Supplier<String> handler() { Runnable r = () -> {}; r.run(); return () -> "h1"; }
+            }
+            """);
+        Analysis a = analyze(v1, v2);
+        String jvmName = ClassFile.of().parse(v1).methods().stream()
+                .filter(SwapPlanner::isLambda)
+                .findFirst()
+                .orElseThrow()
+                .methodName()
+                .stringValue();
+        // The supplier keeps the JVM name of the old supplier; the runnable is new.
+        String supplier = lambdaOfType(v2, "()Ljava/lang/String;");
+        assertEquals(jvmName, a.renames().get(supplier), a.renames().toString());
+        assertEquals(1, a.moved().size());
+        assertEquals("()V", a.moved().keySet().iterator().next().desc());
+    }
+
+    private static String lambdaOfType(byte[] bytes, String desc) {
+        return ClassFile.of().parse(bytes).methods().stream()
+                .filter(m ->
+                        SwapPlanner.isLambda(m) && m.methodType().stringValue().equals(desc))
+                .findFirst()
+                .orElseThrow()
+                .methodName()
+                .stringValue();
+    }
+
+    /** Names of the HotSwapLinker bootstraps used in a method. */
+    private static String linkerCalls(byte[] bytes, String method) {
+        StringBuilder s = new StringBuilder();
+        for (MethodModel m : ClassFile.of().parse(bytes).methods()) {
+            if (m.methodName().equalsString(method)) {
+                for (CodeElement e : m.code().orElseThrow()) {
+                    if (e instanceof InvokeDynamicInstruction d
+                            && d.bootstrapMethod().owner().displayName().equals("HotSwapLinker")) {
+                        s.append(d.bootstrapMethod().methodName()).append(' ');
+                    }
+                }
+            }
+        }
+        return s.toString();
+    }
+}
