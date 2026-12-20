@@ -7,7 +7,8 @@ The [README](../README.md) covers the basics. This guide has the details.
 - [One-click start from IntelliJ](#one-click-start-from-intellij)
 - [Why a Maven goal and not just a dependency?](#why-a-maven-goal-and-not-just-a-dependency)
 - [What is hot-swapped and what restarts](#what-is-hot-swapped-and-what-restarts)
-- [Keeping state: `DevState`](#keeping-state-devstate)
+- [State across restarts](#state-across-restarts)
+- [Keeping state explicitly: `DevState`](#keeping-state-explicitly-devstate)
 - [Configuration](#configuration)
 - [Compiler settings](#compiler-settings)
 - [Multi-module projects](#multi-module-projects)
@@ -93,11 +94,11 @@ badge, so the goal is the supported way.
 |---|---|---|
 | Body of a method or lambda: render code, layout, strings, colours, constraints, event handling | hot swap, then repaint | kept, untouched |
 | A class that isn't loaded yet, or a brand-new class | loaded fresh when first used | kept |
-| A `static final` constant, or a method signature other files use | those files are recompiled too, then hot swap or restart | kept, or via `DevState` |
-| Added or removed fields or methods, records, enums, supertypes | restart | via `DevState` |
-| Resources (`src/main/resources`, e.g. `.tcss`) | copied, then restart | via `DevState` |
+| A `static final` constant, or a method signature other files use | those files are recompiled too, then hot swap or restart | kept, or restored |
+| Added or removed fields or methods, records, enums, supertypes | restart | [restored](#state-across-restarts) |
+| Resources (`src/main/resources`, e.g. `.tcss`) | copied, then restart | restored |
 | A compile error | nothing; the badge shows it until that file compiles; the app keeps running | kept |
-| The app crashes or exits with an error | waits for your next good change, then starts the app again | via `DevState` |
+| The app crashes or exits with an error | waits for your next good change, then starts the app again | lost, except `DevState` |
 | `pom.xml` or dependencies | not picked up: stop the session and start it again | |
 
 Hot swap uses the JVM's standard class redefinition, which only replaces method bodies. Three
@@ -112,7 +113,49 @@ consequences:
 Temporary files that editors create (Vim swap files, Emacs lock files, IntelliJ safe-write files,
 backups, `.DS_Store`) are ignored.
 
-## Keeping state: `DevState`
+## State across restarts
+
+When the agent restarts the app, it saves the app's objects on the way out and copies them into
+the new run's objects before the first frame. No code is needed, and the app's classes don't have
+to be `Serializable`.
+
+**What is restored.** Everything reachable from the event handler and renderer passed to
+`TuiRunner.run`: the objects their lambdas or method references use (your state, controller or
+`ToolkitApp`), with their fields, collections, arrays and records. For Toolkit apps this includes
+the elements the app keeps in fields (a `ListElement`'s selection and scroll offset, a
+`TextInputState`'s text and cursor) and which element has focus.
+
+**Your edits win.** Each value is compared three ways: how the previous run started, how it ended,
+and how the edited code starts now. A value is restored only where the edited code still produces
+what the old code did. So a count you raised from 0 to 5 comes back, while a title or an initial
+list you just changed in the code shows your change. Values the code computes at start (from a file,
+the clock) differ each run and are not overwritten.
+
+- Fields added since keep their initial value; removed fields are ignored; a field whose type
+  changed keeps its new value.
+- Objects are updated in place, so references between them stay valid.
+- Objects the new run doesn't create yet are created without running constructors, like
+  deserialization does.
+
+**What is not restored.**
+
+- Static fields, and objects only reachable from them.
+- `transient` fields: mark a field `transient` to opt it out (caches, timestamps from
+  `System.nanoTime()`, anything tied to the old JVM).
+- Threads, executors, streams, files and sockets, locks, the terminal and the runner, lambdas
+  stored as data (they keep the value the new code gives them), TamboUI's CSS engine and
+  per-frame registries, running effects.
+- Apps not using `TuiRunner.run` (such as `InlineTuiRunner`).
+- State after a crash: it is only saved when the agent restarts the app.
+
+Values kept with `DevState` are restored by `DevState` first; the automatic restore then treats
+them as what the code produced. A restore that fails is skipped and logged to `dev.log` (look for
+"state"). To turn it off: `-Dtamboui.restoreState=false`.
+
+## Keeping state explicitly: `DevState`
+
+`DevState` predates the automatic restore and is still useful when you want a value kept
+whatever the code does at start, or kept after a crash.
 
 ```java
 class AppState implements Serializable {
@@ -150,6 +193,7 @@ Everything is optional except the main class. Each setting can go in the plugin'
 | `hotswap` | `tamboui.hotswap` | `true` | `false` = always restart |
 | `restartOnResourceChange` | `tamboui.restartOnResourceChange` | `true` | Restart when resources change |
 | `overlay` | `tamboui.overlay` | `true` | Draw the status badge |
+| `restoreState` | `tamboui.restoreState` | `true` | [Restore the app's state](#state-across-restarts) after a restart |
 | `fastStartup` | `tamboui.fastStartup` | `true` | Add `-XX:TieredStopAtLevel=1 -Xshare:auto` for faster restarts |
 | `release` | `tamboui.release` | from maven-compiler-plugin | `--release` used when recompiling |
 | `compilerArgs` | | | Extra `javac` options, added to those of maven-compiler-plugin |
@@ -250,7 +294,8 @@ Run it without arguments to list every option.
                   (for IDE builds)
                 • changed classes → Instrumentation.redefineClasses → repaint
                 • refused (structural change) or resource changed →
-                    restart marker, TuiRunner.quit(), exit → supervisor relaunches
+                    restart marker, TuiRunner.quit(), save the app's objects, exit →
+                    supervisor relaunches; the new run gets them back before its first frame
 ```
 
 The app gets the real terminal because its process inherits the supervisor's stdin, stdout and
