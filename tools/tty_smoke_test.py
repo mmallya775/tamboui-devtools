@@ -11,142 +11,64 @@ state restore, terminal cleanup.
     mvn install                        # the example uses the installed plugin
     python3 tools/tty_smoke_test.py
 """
-import fcntl, os, pty, re, select, shutil, signal, struct, sys, tempfile, termios, time
+import os, sys
 
-try:
-    import pyte
-except ImportError:
-    sys.exit("pyte is required: pip install pyte")
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-COLS, ROWS = 100, 30
+sys.dont_write_bytecode = True  # no __pycache__ in tools/
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ttylib import START_TIMEOUT, App, run_suites
 
 
-class Session:
-    def __init__(self, app_dir):
-        self.screen = pyte.Screen(COLS, ROWS)
-        self.stream = pyte.ByteStream(self.screen)
-        self.raw = bytearray()
-        self.pid, self.fd = pty.fork()
-        if self.pid == 0:
-            os.chdir(app_dir)
-            os.environ["TERM"] = "xterm-256color"
-            os.execvp("mvn", ["mvn", "-q", "tamboui-dev:run"])
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-
-    def pump(self, seconds=0.1):
-        """Reads output for `seconds`; returns False once the process has closed the terminal."""
-        end = time.time() + seconds
-        while time.time() < end:
-            ready, _, _ = select.select([self.fd], [], [], max(0, end - time.time()))
-            if not ready:
-                continue
-            try:
-                data = os.read(self.fd, 65536)
-            except OSError:
-                return False
-            if not data:
-                return False
-            self.raw.extend(data)
-            self.stream.feed(data)
-        return True
-
-    def text(self):
-        return "\n".join(self.screen.display)
-
-    def wait_for(self, pattern, timeout=30):
-        end = time.time() + timeout
-        while time.time() < end:
-            if not self.pump(0.2):
-                break
-            if re.search(pattern, self.text()):
-                return True
-        print(self.text())
-        return False
-
-    def send(self, keys):
-        os.write(self.fd, keys.encode())
-
-    def finish(self):
-        while self.pump(0.2):
-            pass
-        _, status = os.waitpid(self.pid, 0)
-        return os.waitstatus_to_exitcode(status)
-
-    def kill(self):
-        try:
-            os.kill(self.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-
-
-def main():
-    work = tempfile.mkdtemp(prefix="tamboui-dev-smoke-")
-    app = os.path.join(work, "counter-app")
-    shutil.copytree(os.path.join(ROOT, "examples", "counter-app"), app,
-                    ignore=shutil.ignore_patterns("target", "build", ".gradle"))
-    src = os.path.join(app, "src", "main", "java", "com", "example", "counter")
-
-    def edit(name, old, new):
-        path = os.path.join(src, name)
-        text = open(path).read()
-        assert old in text, f"{old!r} not found in {name}"
-        with open(path, "w") as f:
-            f.write(text.replace(old, new))
-
-    session = Session(app)
-    failures = 0
-
-    def check(name, ok):
-        nonlocal failures
-        print(("PASS " if ok else "FAIL ") + name, flush=True)
-        if not ok:
-            failures += 1
-            session.kill()
-            sys.exit(1)
-
+def test_counter(check):
+    app = App("counter-app", "com.example.counter")
     try:
-        check("app renders", session.wait_for(r"Count: 0", 120))
+        app.wait_re(r"Count: 0", START_TIMEOUT, "the app to render")
+        check("app renders", True)
         for _ in range(3):
-            session.send("+")
-            session.pump(0.15)
-        check("keys reach the app", session.wait_for(r"Count: 3"))
+            app.session.send("+")
+            app.session.pump(0.15)
+        app.wait_re(r"Count: 3", what="keys to reach the app")
+        check("keys reach the app", True)
 
-        edit("View.java", '"Counter"', '"Clicks"')
-        check("method body edit is hot-swapped", session.wait_for(r"Clicks"))
-        check("state kept by hot swap", "Count: 3" in session.text())
-        check("reload badge shown", "reloaded" in session.text())
+        app.swap("View.java", '"Counter"', '"Clicks"', lambda t: "Clicks" in t)
+        check("method body edit is hot-swapped", True)
+        check("state kept by hot swap", "Count: 3" in app.text(), app.text())
+        check("reload badge shown", "reloaded" in app.text(), app.text())
 
-        edit("View.java", "int percent = ", "int percent = oops + ")
-        check("compile error badge shown", session.wait_for(r"compile error: View\.java"))
-        edit("View.java", "int percent = oops + ", "int percent = ")
-        check("badge cleared after fix", session.wait_for(r"^(?![\s\S]*compile error)[\s\S]*Count: 3"))
+        app.edit("View.java", "int percent = ", "int percent = oops + ")
+        app.wait_re(r"compile error: View\.java", what="the compile error badge")
+        check("compile error badge shown", True)
+        app.edit("View.java", "int percent = oops + ", "int percent = ")
+        app.wait(lambda t: "compile error" not in t and "Count: 3" in t, "the badge to clear after the fix")
+        check("badge cleared after fix", True)
 
-        edit("CounterState.java", "    int count() {",
-             "    private int extra;\n\n    int extra() {\n        return extra;\n    }\n\n    int count() {")
-        edit("View.java", '"Count: " + state.count()', '"Count: " + state.count() + " extra: " + state.extra()')
-        check("structural change restarts with DevState restored", session.wait_for(r"Count: 3 extra: 0", 60))
+        app.edit("CounterState.java", "    int count() {",
+                 "    private int extra;\n\n    int extra() {\n        return extra;\n    }\n\n    int count() {")
+        app.edit("View.java", '"Count: " + state.count()', '"Count: " + state.count() + " extra: " + state.extra()')
+        app.wait_re(r"Count: 3 extra: 0", 60, "the restart with DevState restored")
+        check("structural change restarts with DevState restored", True)
 
         # Without DevState, the agent restores the app's objects by itself.
-        edit("CounterApp.java", 'DevState.retain("counter", CounterState::new)', "new CounterState()")
-        edit("CounterState.java", "    private int extra;", "    private int extra;\n    private int more;")
-        edit("View.java", '" extra: " + state.extra()', '" extra: " + state.extra() + " more"')
-        check("restart without DevState", session.wait_for(r"extra: 0 more", 60))
-        session.send("r++")
-        check("keys reach the restarted app", session.wait_for(r"Count: 2 extra: 0 more"))
-        edit("CounterState.java", "    private int more;", "    private int more;\n    private int evenMore;")
-        edit("View.java", '" more"', '" more2"')
-        check("structural change restarts with state restored automatically",
-              session.wait_for(r"Count: 2 extra: 0 more2", 60))
+        app.edit("CounterApp.java", 'DevState.retain("counter", CounterState::new)', "new CounterState()")
+        app.edit("CounterState.java", "    private int extra;", "    private int extra;\n    private int more;")
+        app.edit("View.java", '" extra: " + state.extra()', '" extra: " + state.extra() + " more"')
+        app.wait_re(r"extra: 0 more", 60, "the restart without DevState")
+        check("restart without DevState", True)
+        app.session.send("r++")
+        app.wait_re(r"Count: 2 extra: 0 more", what="keys to reach the restarted app")
+        check("keys reach the restarted app", True)
+        app.edit("CounterState.java", "    private int more;", "    private int more;\n    private int evenMore;")
+        app.edit("View.java", '" more"', '" more2"')
+        app.wait_re(r"Count: 2 extra: 0 more2", 60, "the restart with state restored automatically")
+        check("structural change restarts with state restored automatically", True)
 
-        session.send("q")
-        check("quitting ends the session with exit 0", session.finish() == 0)
-        check("terminal restored (alternate screen left)", b"\x1b[?1049l" in session.raw[-4000:])
+        app.session.send("q")
+        code = app.session.finish()
+        check("quitting ends the session with exit 0", code == 0, f"exit code {code}")
+        check("terminal restored (alternate screen left)", b"\x1b[?1049l" in app.session.raw[-4000:])
+        check("no process left behind", not app.session.leftovers())
     finally:
-        session.kill()
-        shutil.rmtree(work, ignore_errors=True)
-    print("all checks passed" if failures == 0 else f"{failures} check(s) failed")
+        app.close()
 
 
 if __name__ == "__main__":
-    main()
+    run_suites({"counter": test_counter}, sys.argv[1:])
