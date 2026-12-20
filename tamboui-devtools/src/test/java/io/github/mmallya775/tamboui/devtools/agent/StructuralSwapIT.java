@@ -166,6 +166,24 @@ class StructuralSwapIT {
     }
 
     @Test
+    void helperMadeStaticAndBackIsSwapped() throws Exception {
+        // An IDE's "make static" keeps name and descriptor but changes the modifiers, which the JVM
+        // can't redefine; varargs and final have no runtime meaning and keep the JVM's value.
+        start(view(HANDLER + """
+            public String render() { return label(new String[] {"v1"}); }
+            private String label(String[] s) { return s[0]; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            public String render() { return label("v2"); }
+            private static String label(String... s) { return s[0] + " static"; }
+            """), "v2 static | h");
+        swap(view(HANDLER + """
+            public String render() { return label("v3"); }
+            private final String label(String... s) { return s[0] + " instance"; }
+            """), "v3 instance | h");
+    }
+
+    @Test
     void addedConstantsAreInlined() throws Exception {
         start(view(HANDLER + """
             public String render() { return "v1"; }

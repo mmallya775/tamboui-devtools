@@ -1,5 +1,6 @@
 package io.github.mmallya775.tamboui.devtools.agent;
 
+import java.lang.classfile.AccessFlags;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassElement;
@@ -106,6 +107,8 @@ final class SwapPlanner {
             ConstantDescs.CD_String,
             ConstantDescs.CD_int);
     private static final String LMF = "java/lang/invoke/LambdaMetafactory";
+    /** The method modifiers class redefinition compares (HotSpot's JVM_RECOGNIZED_METHOD_MODIFIERS). */
+    private static final int RECOGNIZED_METHOD_FLAGS = 0x1DFF;
 
     private SwapPlanner() {}
 
@@ -166,6 +169,8 @@ final class SwapPlanner {
      * @param keptFields      fields the new version lacks, kept from the JVM version
      * @param droppedFields   names of added constant fields that are left out
      * @param lambdaNamesUsed every lambda method name the host has used so far
+     * @param jvmFlags        methods (name and descriptor) whose modifiers changed in ways without
+     *                        runtime meaning, with the modifiers the JVM has
      */
     record Analysis(
             String host,
@@ -175,11 +180,13 @@ final class SwapPlanner {
             List<MethodModel> keptMethods,
             List<FieldModel> keptFields,
             Set<String> droppedFields,
-            Set<String> lambdaNamesUsed) {
+            Set<String> lambdaNamesUsed,
+            Map<String, Integer> jvmFlags) {
 
         /** True if the new version has exactly the JVM shape, so it can be redefined as compiled. */
         boolean sameShape() {
             return moved.isEmpty()
+                    && jvmFlags.isEmpty()
                     && keptMethods.isEmpty()
                     && keptFields.isEmpty()
                     && droppedFields.isEmpty()
@@ -233,13 +240,35 @@ final class SwapPlanner {
         Map<String, MethodModel> jvmMethods = new LinkedHashMap<>();
         jvm.methods().forEach(m -> jvmMethods.put(name(m) + m.methodType().stringValue(), m));
         Map<MovedMethod, MethodModel> moved = new LinkedHashMap<>();
+        Map<String, Integer> jvmFlags = new HashMap<>();
         Set<String> present = new HashSet<>();
         for (MethodModel m : next.methods()) {
             String finalName = renames.getOrDefault(name(m), name(m));
             String id = finalName + m.methodType().stringValue();
-            present.add(id);
-            if (jvmMethods.containsKey(id)) {
-                continue;
+            MethodModel old = jvmMethods.get(id);
+            if (old != null) {
+                int was = old.flags().flagsMask();
+                int diff = (was ^ m.flags().flagsMask()) & RECOGNIZED_METHOD_FLAGS;
+                boolean bothPrivate =
+                        old.flags().has(AccessFlag.PRIVATE) && m.flags().has(AccessFlag.PRIVATE);
+                if (diff == 0) {
+                    present.add(id);
+                    continue;
+                }
+                // The JVM can't change a method's modifiers. Those without runtime meaning (varargs,
+                // strictfp, final on a private method) keep the JVM's value; a private method that
+                // changed its kind is a new method next to the old one.
+                int metadata = ClassFile.ACC_VARARGS | ClassFile.ACC_STRICT | (bothPrivate ? ClassFile.ACC_FINAL : 0);
+                if ((diff & ~metadata) == 0) {
+                    present.add(id);
+                    jvmFlags.put(id, was);
+                    continue;
+                }
+                if (!bothPrivate || (diff & ~(metadata | ClassFile.ACC_STATIC)) != 0) {
+                    throw new Refusal("changed modifiers of " + id);
+                }
+            } else {
+                present.add(id);
             }
             String what = "added method " + finalName + m.methodType().stringValue();
             if (!m.flags().has(AccessFlag.PRIVATE)) {
@@ -306,7 +335,7 @@ final class SwapPlanner {
         if ((lambdasMoved || renamed) && next.methods().stream().anyMatch(m -> name(m).equals("$deserializeLambda$"))) {
             throw new Refusal("serializable lambdas changed");
         }
-        return new Analysis(host, next, renames, moved, kept, keptFields, dropped, Set.copyOf(used));
+        return new Analysis(host, next, renames, moved, kept, keptFields, dropped, Set.copyOf(used), jvmFlags);
     }
 
     private static boolean isConstant(FieldModel f) {
@@ -498,24 +527,30 @@ final class SwapPlanner {
                 switch (ce) {
                     case MethodModel m -> {
                         String finalName = a.renames().getOrDefault(name(m), name(m));
-                        if (movedIds.contains(finalName + m.methodType().stringValue())) {
+                        String id = finalName + m.methodType().stringValue();
+                        if (movedIds.contains(id)) {
                             return;
                         }
                         boolean touched = m.code().isPresent()
                                 && hostRewriter.touches(m.code().get());
-                        if (finalName.equals(name(m)) && !touched) {
+                        Integer flags = a.jvmFlags().get(id);
+                        if (finalName.equals(name(m)) && !touched && flags == null) {
                             cb.with(m);
                             return;
                         }
-                        cb.withMethod(finalName, m.methodTypeSymbol(), m.flags().flagsMask(), mb -> {
-                            for (MethodElement me : m) {
-                                if (me instanceof CodeModel code && touched) {
-                                    mb.transformCode(code, hostRewriter);
-                                } else {
-                                    mb.with(me);
-                                }
-                            }
-                        });
+                        cb.withMethod(
+                                finalName,
+                                m.methodTypeSymbol(),
+                                flags != null ? flags : m.flags().flagsMask(),
+                                mb -> {
+                                    for (MethodElement me : m) {
+                                        if (me instanceof CodeModel code && touched) {
+                                            mb.transformCode(code, hostRewriter);
+                                        } else if (!(me instanceof AccessFlags)) {
+                                            mb.with(me);
+                                        }
+                                    }
+                                });
                     }
                     case FieldModel f
                     when a.droppedFields().contains(f.fieldName().stringValue()) -> {}
