@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.ObjectStreamClass;
@@ -164,7 +165,27 @@ public final class DevState {
             return new HashMap<>();
         }
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file))) {
-            return new HashMap<>((Map<String, byte[]>) in.readObject());
+            // The file is a map of key to bytes: nothing else may be created while reading it.
+            in.setObjectInputFilter(info -> {
+                Class<?> type = info.serialClass();
+                if (type == null) {
+                    return ObjectInputFilter.Status.UNDECIDED;
+                }
+                // (HashMap checks its table size as a Map.Entry[])
+                return type == HashMap.class
+                                || type == String.class
+                                || type == byte[].class
+                                || type == Map.Entry[].class
+                        ? ObjectInputFilter.Status.ALLOWED
+                        : ObjectInputFilter.Status.REJECTED;
+            });
+            Map<String, byte[]> map = new HashMap<>();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) in.readObject()).entrySet()) {
+                if (e.getKey() instanceof String key && e.getValue() instanceof byte[] bytes) {
+                    map.put(key, bytes);
+                }
+            }
+            return map;
         } catch (IOException | ClassNotFoundException | RuntimeException e) {
             return new HashMap<>();
         }

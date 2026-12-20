@@ -168,6 +168,28 @@ class DevStateTest {
         assertEquals(1, DevState.retain("threaded", WithThread::new).value, "falls back to the initial value");
     }
 
+    static final class Gadget implements Serializable {
+        static volatile boolean readObjectRan;
+
+        private void readObject(java.io.ObjectInputStream in) throws java.io.IOException, ClassNotFoundException {
+            in.defaultReadObject();
+            readObjectRan = true;
+        }
+    }
+
+    @Test
+    void theStateFileCantCreateOtherClasses() throws Exception {
+        System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
+        java.util.HashMap<String, Object> tampered = new java.util.HashMap<>();
+        tampered.put("counter", new Gadget());
+        try (var out =
+                new java.io.ObjectOutputStream(Files.newOutputStream(session.resolve(SessionLayout.STATE_FILE)))) {
+            out.writeObject(tampered);
+        }
+        assertEquals(0, DevState.retain("counter", Counter::new).value);
+        assertFalse(Gadget.readObjectRan);
+    }
+
     private static Serializable newInstance(ClassLoader loader) {
         try {
             return (Serializable) loader.loadClass("s.State").getConstructor().newInstance();
