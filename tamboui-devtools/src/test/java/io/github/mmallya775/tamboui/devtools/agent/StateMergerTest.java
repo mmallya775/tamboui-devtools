@@ -187,6 +187,28 @@ class StateMergerTest {
     }
 
     @Test
+    void recordsReplacedInAListAreRestored() {
+        // A record can't change, so the app replaces it: tasks.set(i, task.toggled()). The new
+        // run's record at that position is the same as the old one was at the start; it must not
+        // stand in for the replacement.
+        AppState old = new AppState();
+        old.marks.addAll(List.of(new Point(0, 0), new Point(1, 0), new Point(2, 0)));
+        Map<String, Point> oldByName = new HashMap<>(Map.of("a", new Point(0, 0), "b", new Point(0, 0)));
+        StateSnapshot base = snap(old, oldByName);
+        old.marks.set(1, new Point(1, 1));
+        oldByName.put("b", new Point(2, 2));
+        StateSnapshot last = snap(old, oldByName);
+
+        AppState fresh = new AppState();
+        fresh.marks.addAll(List.of(new Point(0, 0), new Point(1, 0), new Point(2, 0)));
+        Map<String, Point> byName = new HashMap<>(Map.of("a", new Point(0, 0), "b", new Point(0, 0)));
+        restore(base, last, fresh, byName);
+
+        assertEquals(List.of(new Point(0, 0), new Point(1, 1), new Point(2, 0)), fresh.marks);
+        assertEquals(Map.of("a", new Point(0, 0), "b", new Point(2, 2)), byName);
+    }
+
+    @Test
     void withoutBaseTheLastRunWins() {
         AppState old = new AppState();
         old.title = "Old";
