@@ -68,3 +68,7 @@ This project was developed with [Claude Code](https://claude.com/claude-code), A
 coding assistant. I set the goals, made the design decisions and tested it on my own apps; much
 of the code, tests and documentation was written by Claude Code. Commits it contributed to are
 marked with a `Co-Authored-By: Claude` trailer.
+
+## License
+
+[MIT](LICENSE), the same license as TamboUI.

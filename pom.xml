@@ -12,6 +12,14 @@
     <name>TamboUI DevTools (parent)</name>
     <description>Hot reload / automatic restart tooling for TamboUI terminal applications.</description>
 
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/license/mit</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <modules>
         <module>tamboui-devtools</module>
         <module>tamboui-devtools-maven-plugin</module>

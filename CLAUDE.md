@@ -132,6 +132,8 @@ An option normally passes through every layer, in this order:
 - The groupId is `cloud.mallya` and packages are `cloud.mallya.tamboui.devtools.*`. Keep artifact
   IDs and the `tamboui-dev` goal prefix stable: users have them in their poms.
 
+Contributions are accepted under the project's [MIT license](LICENSE).
+
 ## Known limitations (ideas for contributions)
 
 - Sources of other reactor modules aren't recompiled on save. Their classes are swapped when an
