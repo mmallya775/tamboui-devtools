@@ -10,7 +10,7 @@ second, **without losing its state**.
 
 ```xml
 <plugin>
-    <groupId>cloud.mallya</groupId>
+    <groupId>io.github.mmallya775</groupId>
     <artifactId>tamboui-devtools-maven-plugin</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <configuration>

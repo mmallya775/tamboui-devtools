@@ -34,7 +34,7 @@ python3 tools/tty_state_test.py     # real-terminal check that UI state survives
 
 ```
 tamboui-devtools/                     runtime jar: agent + supervisor + DevState, no runtime deps
-  cloud/mallya/tamboui/devtools/
+  io/github/mmallya775/tamboui/devtools/
     DevState.java                     public API: state kept across restarts
     internal/SessionLayout.java       file names/keys shared by supervisor and agent (the "protocol")
     internal/DevLog.java              session log (file, plus console only while the app isn't running)
@@ -194,8 +194,9 @@ An option normally passes through every layer, in this order:
   a step in `tools/tty_smoke_test.py`.
 - One logical change per commit. The message says *why*, not only what.
 - User-facing docs: keep the README short; details go in `docs/guide.md`.
-- The groupId is `cloud.mallya` and packages are `cloud.mallya.tamboui.devtools.*`. Keep artifact
-  IDs and the `tamboui-dev` goal prefix stable: users have them in their poms.
+- The groupId is `io.github.mmallya775` (the Maven Central namespace of the GitHub account) and
+  packages are `io.github.mmallya775.tamboui.devtools.*`. Keep artifact IDs and the `tamboui-dev`
+  goal prefix stable: users have them in their poms.
 
 Contributions are accepted under the project's [MIT license](LICENSE).
 

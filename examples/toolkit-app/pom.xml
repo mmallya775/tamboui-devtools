@@ -38,7 +38,7 @@
         <plugins>
             <!-- The one entry needed for hot reload: run with `mvn tamboui-dev:run` -->
             <plugin>
-                <groupId>cloud.mallya</groupId>
+                <groupId>io.github.mmallya775</groupId>
                 <artifactId>tamboui-devtools-maven-plugin</artifactId>
                 <version>${tamboui-devtools.version}</version>
                 <configuration>

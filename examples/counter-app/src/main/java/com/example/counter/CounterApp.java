@@ -1,8 +1,8 @@
 package com.example.counter;
 
-import cloud.mallya.tamboui.devtools.DevState;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.KeyEvent;
+import io.github.mmallya775.tamboui.devtools.DevState;
 
 /**
  * A tiny TamboUI app to try hot reload with.

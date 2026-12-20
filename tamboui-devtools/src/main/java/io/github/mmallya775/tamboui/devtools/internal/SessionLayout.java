@@ -1,0 +1,61 @@
+package io.github.mmallya775.tamboui.devtools.internal;
+
+import java.nio.file.Path;
+
+/**
+ * Names shared between the supervisor (which owns the dev session) and the agent / {@code DevState}
+ * running inside the application JVM. Everything is exchanged through files in a session directory,
+ * which keeps the two processes decoupled and leaves the terminal entirely to the application.
+ */
+public final class SessionLayout {
+
+    /** System property, set on the application JVM, pointing at the session directory. */
+    public static final String SESSION_PROPERTY = "tamboui.devtools.session";
+
+    /** Properties file written by the supervisor and read by the agent. */
+    public static final String CONFIG_FILE = "session.properties";
+
+    /** Serialized {@code DevState} values, kept between restarts. */
+    public static final String STATE_FILE = "state.bin";
+
+    /**
+     * The app's object graph, captured by the agent when it restarts the app and merged into the
+     * next run (automatic state restore, no app code involved).
+     */
+    public static final String APP_STATE_FILE = "app-state.bin";
+
+    /** Marker written by the agent when the app has to be restarted (as opposed to quitting). */
+    public static final String RESTART_MARKER = "restart.requested";
+
+    /** Compile status published by the supervisor: first line OK or ERROR, then details. */
+    public static final String STATUS_FILE = "compile.status";
+
+    /**
+     * Loopback port on which the agent accepts "scan now" pokes from the supervisor, so that
+     * freshly compiled classes are swapped at once instead of after file-watch debouncing.
+     */
+    public static final String AGENT_PORT_FILE = "agent.port";
+
+    /** Log file of the dev session (the terminal belongs to the app while it runs). */
+    public static final String LOG_FILE = "dev.log";
+
+    // Keys of session.properties
+    public static final String KEY_CLASSES_DIRS = "classesDirs";
+    public static final String KEY_HOTSWAP = "hotswap";
+    public static final String KEY_RESTART_ON_RESOURCE_CHANGE = "restartOnResourceChange";
+    public static final String KEY_OVERLAY = "overlay";
+    public static final String KEY_RESTORE_STATE = "restoreState";
+
+    private SessionLayout() {}
+
+    /**
+     * Returns the session directory of the current JVM, or {@code null} when not running under the
+     * dev supervisor.
+     *
+     * @return the session directory or null
+     */
+    public static Path currentSession() {
+        String dir = System.getProperty(SESSION_PROPERTY);
+        return dir == null || dir.isBlank() ? null : Path.of(dir);
+    }
+}
