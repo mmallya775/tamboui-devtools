@@ -25,6 +25,7 @@ python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-a
 python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
+python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -72,8 +73,9 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       SwapPlanner.java                class-file diff/rewrite: companion class, lambda pairing
       HotSwapLinker.java              invokedynamic bootstraps for moved methods (public)
       CompanionAccess.java            what code moved to a companion may still access
-      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>,
-                                      and AutoRestore.runStarting(...) at the start of TuiRunner.run
+      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>
+                                      (and a modifiable post-render processor list), and
+                                      AutoRestore.runStarting/runEnded around TuiRunner.run
       AutoRestore.java                state across restarts without app code (public: instrumented code)
       StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
       StateSnapshot.java              class-independent graph copy + binary form
@@ -91,7 +93,8 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       SourceCompiler.java             javax.tools wrapper; which source produced which class;
                                       processors on the classpath that javac won't run
       SessionLock.java                one session per session directory
-      JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition
+      JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition;
+                                      JDK 26+ → --enable-final-field-mutation
       DevConfig.java, DevLauncher.java, AgentJarLocator.java
 tamboui-devtools-maven-plugin/        Maven plugin, goal prefix tamboui-dev (plus generated help goal)
   io/github/mmallya775/tamboui/devtools/maven/
@@ -114,6 +117,7 @@ tools/tty_smoke_test.py               pseudo-terminal end-to-end test
 tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
+tools/compat_matrix.py                tests against other TamboUI versions
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
@@ -160,8 +164,9 @@ app holding the terminal.
 
 `TuiRunner.run(handler, renderer)` calls `AutoRestore.runStarting` before the first frame. The
 handler and renderer are the roots: lambdas keep what they use in `arg$N` fields. The graph is
-captured there (the *base*: what the code created) and again by a shutdown hook on a restart (the
-*last* state); both go into `app-state.bin`. The next run captures its own fresh graph and
+captured there (the *base*: what the code created) and again on a restart (the *last* state) when
+`run` returns, before the app's own cleanup (the Toolkit clears its runner field then), or by a
+shutdown hook for runs still going; both go into `app-state.bin`. The next run captures its own fresh graph and
 `StateMerger` writes a *last* value only where *current* still equals *base*, so the developer's
 edits win over old runtime values. All writes are planned first and applied at the end.
 
@@ -198,9 +203,14 @@ edits win over old runtime values. All writes are planned first and applied at t
 - **TamboUI internals are used by name.** These are reflection on the `TuiRunner` fields
   `inErrorState`, `lastError` and `postRenderProcessors`, the constructor and `run` transforms,
   and the TamboUI class names in `StateCapture`'s exclusion list. Every use
-  must fail softly (catch, log, carry on without that feature). After bumping
-  `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform) and the smoke
-  test.
+  must fail softly (catch, log, carry on without that feature). The same goes for TamboUI's public
+  API in `TamboUiBridge` and `StatusOverlay`: an app may use another TamboUI version than the one
+  DevTools is built against, so catch `LinkageError` (`LinkageProblems` logs it once). After
+  bumping `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform), the
+  smoke test and `tools/compat_matrix.py`.
+- **Writing `final` fields by reflection** (state restore) goes through `FinalFields`: from JDK 26
+  on the JVM prints a warning onto the app's terminal unless the supervisor enabled it
+  (`JavaRuntime.finalFieldOptions`), and later JDKs deny it.
 - **The session directory is the only channel between the processes.** Add new file names or
   `session.properties` keys to `SessionLayout`; don't hard-code them.
 - **The classes directory must never be half-updated.** Compiler output goes through staging and

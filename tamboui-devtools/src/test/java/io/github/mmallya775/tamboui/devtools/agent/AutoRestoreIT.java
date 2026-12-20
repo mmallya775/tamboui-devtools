@@ -95,6 +95,41 @@ class AutoRestoreIT {
         }
         """;
 
+    /**
+     * Like TamboUI's {@code ToolkitApp}: the app keeps its runner in a field while it runs and clears
+     * it when the run loop has returned, before the JVM exits.
+     */
+    private static final String FRAMEWORK_MAIN = """
+        package app;
+        import dev.tamboui.tui.TuiRunner;
+        public class Main {
+            /** Like the Toolkit's ToolkitRunner: a plain object around the TuiRunner. */
+            static final class AppRunner {
+                final TuiRunner tui = new TuiRunner();
+                final String name = "toolkit";
+                void render(Main app) { app.render(); }
+            }
+            private AppRunner runner;
+            private final Model model = new Model();
+            public static void main(String[] args) throws Exception {
+                new Main().start();
+            }
+            void start() throws Exception {
+                AppRunner r = new AppRunner();
+                try {
+                    runner = r;
+                    r.tui.run((event, x) -> model.apply(event), () -> r.render(this));
+                } finally {
+                    runner = null;
+                }
+            }
+            void render() {
+                System.out.println(ProcessHandle.current().pid() + " "
+                        + (runner == null ? "runner lost " : "") + model.describe());
+            }
+        }
+        """;
+
     private static String model(String extraField, String extraDescribe, String title) {
         return """
             package app;
@@ -160,6 +195,27 @@ class AutoRestoreIT {
     }
 
     @Test
+    void stateIsTakenWhenTheRunLoopEndsNotAfterTheAppTidiedUp() throws Exception {
+        Path session = prepare(true, FRAMEWORK_MAIN);
+        start(session);
+        await("count=0 items=[] title=v1 .");
+        send("+", "+");
+        await("count=2 items=[] title=v1 .");
+
+        Javac.compile(
+                tmp.resolve("src"),
+                tmp.resolve("classes"),
+                "app.Model",
+                model("private int extra = 7;", " + \" extra=\" + extra", "v1"));
+        assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart");
+        Files.delete(session.resolve(SessionLayout.RESTART_MARKER));
+        start(session);
+        // The runner field was cleared after the run loop returned; restoring that would break the app.
+        String restored = await("extra=7 .");
+        assertTrue(restored.split(" ", 2)[1].equals("count=2 items=[] title=v1 extra=7 ."), restored);
+    }
+
+    @Test
     void restoreCanBeSwitchedOff() throws Exception {
         Path session = prepare(false);
         start(session);
@@ -180,6 +236,10 @@ class AutoRestoreIT {
     }
 
     private Path prepare(boolean restoreState) throws Exception {
+        return prepare(restoreState, MAIN);
+    }
+
+    private Path prepare(boolean restoreState, String main) throws Exception {
         Path src = tmp.resolve("src");
         Path classes = tmp.resolve("classes");
         Path session = Files.createDirectories(tmp.resolve("session"));
@@ -189,7 +249,7 @@ class AutoRestoreIT {
         Javac.compile(src, classes, "dev.tamboui.tui.Renderer", RENDERER);
         Javac.compile(src, classes, "dev.tamboui.tui.TuiRunner", TUI_RUNNER);
         Javac.compile(src, classes, "app.Model", model("", "", "v1"));
-        Javac.compile(src, classes, "app.Main", MAIN);
+        Javac.compile(src, classes, "app.Main", main);
         Files.writeString(
                 session.resolve(SessionLayout.CONFIG_FILE),
                 SessionLayout.KEY_CLASSES_DIRS + "=" + classes.toString().replace("\\", "\\\\") + "\n"

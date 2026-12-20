@@ -60,7 +60,7 @@ the guide.
   released yet.
 - [CLAUDE.md](CLAUDE.md): architecture and guidelines for contributors (people and AI assistants).
 
-Requires JDK 25 and TamboUI 0.7.0 or newer.
+Requires JDK 25 or newer and TamboUI 0.2.0 or newer (see [supported versions](docs/guide.md#supported-versions)).
 
 ## Why this exists
 
