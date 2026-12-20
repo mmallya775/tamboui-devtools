@@ -68,6 +68,11 @@
                 <version>${tamboui.version}</version>
             </dependency>
             <dependency>
+                <groupId>dev.tamboui</groupId>
+                <artifactId>tamboui-core</artifactId>
+                <version>${tamboui.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>org.junit</groupId>
                 <artifactId>junit-bom</artifactId>
                 <version>${junit.version}</version>
@@ -172,11 +177,35 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-dependency-plugin</artifactId>
                     <version>3.11.0</version>
+                    <configuration>
+                        <failOnWarning>true</failOnWarning>
+                        <ignoredUnusedDeclaredDependencies>
+                            <!-- the aggregate brings the engine that runs the tests -->
+                            <ignoredUnusedDeclaredDependency>org.junit.jupiter:junit-jupiter</ignoredUnusedDeclaredDependency>
+                        </ignoredUnusedDeclaredDependencies>
+                        <ignoredUsedUndeclaredDependencies>
+                            <ignoredUsedUndeclaredDependency>org.junit.jupiter:junit-jupiter-api</ignoredUsedUndeclaredDependency>
+                        </ignoredUsedUndeclaredDependencies>
+                    </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>
 
         <plugins>
+            <!-- every class used is declared, nothing declared is unused (keeps the agent jar free of
+                 accidental dependencies and the plugin free of undeclared Maven internals) -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>analyze-dependencies</id>
+                        <goals>
+                            <goal>analyze-only</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>

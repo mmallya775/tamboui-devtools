@@ -25,6 +25,11 @@
             <artifactId>tamboui-tui</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
 
         <dependency>
             <groupId>org.junit.jupiter</groupId>
