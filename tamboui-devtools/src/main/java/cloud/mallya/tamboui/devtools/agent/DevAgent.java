@@ -61,7 +61,9 @@ public final class DevAgent {
             log.info("cannot read session config, agent disabled: " + e);
             return;
         }
-        swapper = new HotSwapper(inst);
+        StructuralSwap structural = new StructuralSwap(config.classesDirs(), log);
+        inst.addTransformer(structural);
+        swapper = new HotSwapper(inst, structural, log);
         inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
 
