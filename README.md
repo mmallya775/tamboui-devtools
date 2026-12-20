@@ -62,12 +62,25 @@ the guide.
 
 Requires JDK 25 and TamboUI 0.7.0 or newer.
 
-## How this project was made
+## Why this exists
 
-This project was developed with [Claude Code](https://claude.com/claude-code), Anthropic's AI
-coding assistant. I set the goals, made the design decisions and tested it on my own apps; much
-of the code, tests and documentation was written by Claude Code. Commits it contributed to are
-marked with a `Co-Authored-By: Claude` trailer.
+I build terminal apps with TamboUI, and I kept running into the same wall. My IDE's run window
+has no real terminal, so I ran my apps from a terminal with `mvn compile exec:java`. Every time I
+changed a label, a colour or a layout, I had to stop the app, start it again, and click my way
+back to the screen I was working on. The state I had built up was gone each time.
+
+Coming from Spring Boot, I missed what Spring Boot DevTools gives you: save a file and see the
+change in the running app a moment later. Nothing like that existed for TamboUI, so I decided to
+build it.
+
+I built it with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant,
+and I want to be upfront about that. I brought the problem, decided what the tool should do,
+made the design calls and tested it on my own apps. Claude Code wrote much of the code, tests and
+documentation. Commits it contributed to carry a `Co-Authored-By: Claude` trailer.
+
+It started as a prototype for my own workflow, and it has already changed how I work: I now
+tweak a screen while it's running instead of restarting it dozens of times an hour. If you build
+TamboUI apps too, I hope it does the same for you. Issues, ideas and pull requests are welcome.
 
 ## License
 
