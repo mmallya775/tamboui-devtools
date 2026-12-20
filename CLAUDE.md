@@ -51,14 +51,17 @@ python3 tools/chaos.py              # seeded random dev session, ~40 s (--seed N
   ```bash
   mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.agent:0.8.14:jar:runtime -DoutputDirectory=/tmp/jacoco
   mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.cli:0.8.14:jar:nodeps -DoutputDirectory=/tmp/jacoco
-  JAVA_TOOL_OPTIONS="-javaagent:/tmp/jacoco/org.jacoco.agent-0.8.14-runtime.jar=destfile=/tmp/jacoco/all.exec,append=true,includes=io.github.mmallya775.tamboui.devtools.*" mvn install
+  JAVA_TOOL_OPTIONS="-javaagent:/tmp/jacoco/org.jacoco.agent-0.8.14-runtime.jar=destfile=/tmp/jacoco/all.exec,append=true,includes=io.github.mmallya775.tamboui.devtools.*" mvn install -Dmaven.test.failure.ignore=true
   java -jar /tmp/jacoco/org.jacoco.cli-0.8.14-nodeps.jar report /tmp/jacoco/all.exec \
     --classfiles tamboui-devtools/target/classes --classfiles tamboui-devtools-maven-plugin/target/classes \
     --sourcefiles tamboui-devtools/src/main/java --sourcefiles tamboui-devtools-maven-plugin/src/main/java \
     --html /tmp/jacoco/html
   ```
-  Not counted: JVMs killed with SIGKILL (some `SupervisorProcessIT` cases) write no data, a line
-  ending in `System.exit` shows as missed, and the generated `HelpMojo` is in the report.
+  The tests that need a standby JVM fail in this run (`StandbyIT`, two `SupervisorProcessIT`
+  cases): the JVM announces `JAVA_TOOL_OPTIONS` on startup, so the session rightly turns the
+  standby off, and its code is undercounted. Not counted either: JVMs killed with SIGKILL write
+  no data, and a line ending in `System.exit` shows as missed. The generated `HelpMojo` is in
+  the report.
 - `examples/` is **not** a reactor module. It uses the *installed* plugin, so run `mvn install`
   before trying a change there.
 - Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
