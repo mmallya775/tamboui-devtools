@@ -37,6 +37,7 @@ public final class DirectoryWatcher implements AutoCloseable {
     private final List<Path> roots;
     private final Duration debounce;
     private final Consumer<List<FileChange>> listener;
+    private final Consumer<RuntimeException> onError;
     private final WatchService watchService;
     private final Set<Path> registered = new HashSet<>();
     private final Thread thread;
@@ -53,6 +54,26 @@ public final class DirectoryWatcher implements AutoCloseable {
      */
     public DirectoryWatcher(String name, List<Path> roots, Duration debounce, Consumer<List<FileChange>> listener)
             throws IOException {
+        this(name, roots, debounce, listener, e -> {});
+    }
+
+    /**
+     * @param name     thread name
+     * @param roots    directories to watch (they may not exist yet)
+     * @param debounce quiet time required after the last event before reporting
+     * @param listener receives each non-empty batch of changes, on the watcher thread
+     * @param onError  told when the listener throws; the watcher carries on. Never print from
+     *                 here while an app owns the terminal.
+     * @throws IOException if the watch service cannot be created
+     */
+    public DirectoryWatcher(
+            String name,
+            List<Path> roots,
+            Duration debounce,
+            Consumer<List<FileChange>> listener,
+            Consumer<RuntimeException> onError)
+            throws IOException {
+        this.onError = onError;
         this.roots = roots.stream().map(p -> p.toAbsolutePath().normalize()).toList();
         this.debounce = debounce;
         this.listener = listener;
@@ -111,7 +132,7 @@ public final class DirectoryWatcher implements AutoCloseable {
                     try {
                         scanNow();
                     } catch (RuntimeException e) {
-                        System.err.println("[tamboui-devtools] watcher listener failed: " + e);
+                        onError.accept(e);
                     }
                 }
             }

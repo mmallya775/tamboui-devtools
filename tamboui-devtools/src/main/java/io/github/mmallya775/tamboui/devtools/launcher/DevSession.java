@@ -78,7 +78,11 @@ public final class DevSession {
         log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
 
         try (DirectoryWatcher watcher = new DirectoryWatcher(
-                        "tamboui-dev-sources", watched, Duration.ofMillis(50), this::onSourcesChanged)
+                        "tamboui-dev-sources",
+                        watched,
+                        Duration.ofMillis(50),
+                        this::onSourcesChanged,
+                        e -> log.info("handling a change failed: " + e))
                 .start()) {
             build.warmUp();
             int exitCode;

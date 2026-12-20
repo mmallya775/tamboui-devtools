@@ -97,4 +97,27 @@ class DirectoryWatcherTest {
         assertEquals(1, changes.size(), changes.toString());
         assertEquals("p/A.java", changes.getFirst().unixPath());
     }
+
+    @Test
+    void failingListenerDoesNotWriteToTheTerminal() throws Exception {
+        java.io.PrintStream originalErr = System.err;
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        LinkedBlockingQueue<RuntimeException> failures = new LinkedBlockingQueue<>();
+        System.setErr(new java.io.PrintStream(err, true));
+        try (DirectoryWatcher watcher = new DirectoryWatcher(
+                        "test-watch",
+                        List.of(dir),
+                        Duration.ofMillis(50),
+                        changes -> {
+                            throw new IllegalStateException("boom");
+                        },
+                        failures::add)
+                .start()) {
+            Files.writeString(dir.resolve("a.txt"), "x");
+            assertNotNull(failures.poll(5, TimeUnit.SECONDS), "failure not reported");
+        } finally {
+            System.setErr(originalErr);
+        }
+        assertEquals("", err.toString());
+    }
 }
