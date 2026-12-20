@@ -17,6 +17,7 @@ directory (`target/tamboui-dev`).
 mvn install                         # build, run all tests, install to ~/.m2 (under 10 s)
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
 python3 tools/tty_smoke_test.py     # real-terminal end-to-end check (needs: pip install pyte, mvn install)
+python3 tools/tty_state_test.py     # real-terminal check that UI state survives hot swaps
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -26,7 +27,8 @@ python3 tools/tty_smoke_test.py     # real-terminal end-to-end check (needs: pip
   before trying a change there.
 - Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
   with `tools/tty_smoke_test.py` or by hand in a terminal. Run it after changes to the agent,
-  the overlay, or the supervisor's process handling.
+  the overlay, or the supervisor's process handling; run `tools/tty_state_test.py` too after
+  changes to swapping or repainting.
 
 ## Layout
 
@@ -53,7 +55,10 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       DevConfig.java, DevLauncher.java, AgentJarLocator.java
 tamboui-devtools-maven-plugin/        RunMojo (goal tamboui-dev:run), CompilerSettings
 examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
+examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
+examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
 tools/tty_smoke_test.py               pseudo-terminal end-to-end test
+tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps
 docs/guide.md                         user guide
 ```
 
