@@ -169,6 +169,24 @@ class StructuralSwapIT {
     }
 
     @Test
+    void helperMadeStaticAndBackIsSwapped() throws Exception {
+        // An IDE's "make static" keeps name and descriptor but changes the modifiers, which the JVM
+        // can't redefine; varargs and final have no runtime meaning and keep the JVM's value.
+        start(view(HANDLER + """
+            public String render() { return label(new String[] {"v1"}); }
+            private String label(String[] s) { return s[0]; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            public String render() { return label("v2"); }
+            private static String label(String... s) { return s[0] + " static"; }
+            """), "v2 static | h");
+        swap(view(HANDLER + """
+            public String render() { return label("v3"); }
+            private final String label(String... s) { return s[0] + " instance"; }
+            """), "v3 instance | h");
+    }
+
+    @Test
     void addedConstantsAreInlined() throws Exception {
         start(view(HANDLER + """
             public String render() { return "v1"; }
@@ -266,6 +284,79 @@ class StructuralSwapIT {
             }
             public String render() { return "v2 " + handler().get(); }
             """), "v2 h2pre | h1");
+    }
+
+    @Test
+    void exceptionsThrownInAddedMethodsShowTheirFrames() throws Exception {
+        // Methods moved to the companion live in a hidden class, whose frames the JVM leaves out of
+        // stack traces. An exception from new render code must still point at the line that threw.
+        start(view(HANDLER + """
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            public String render() {
+                try {
+                    return check(2);
+                } catch (IllegalStateException e) {
+                    String trace = "";
+                    for (int i = 0; i < 5 && i < e.getStackTrace().length; i++) trace += e.getStackTrace()[i] + ";";
+                    return trace.replace("app.View.", "").replace("View.java:", "");
+                }
+            }
+            private String check(int n) {
+                java.util.function.IntSupplier s = () -> {
+                    if (n == 0) {
+                        throw new IllegalStateException("zero");
+                    }
+                    return n;
+                };
+                return check(n - s.getAsInt() / n);
+            }
+            """), "lambda$check$0(17);check(21);check(21);check(21);render(7); | h");
+    }
+
+    @Test
+    void classLoadedAfterTheSwapThatCannotBeLinkedRestarts() throws Exception {
+        // A serializable method reference to a moved method can't be rewritten. The class must not
+        // load as compiled (its first use would fail with a linkage error): the app restarts.
+        start(view(HANDLER + """
+            static int ticks;
+            static class Late { static String text() { return "late"; } }
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            static int ticks;
+            static class Late {
+                static String text() {
+                    Runnable r = (Runnable & java.io.Serializable) View::tick;
+                    r.run();
+                    return "late" + ticks;
+                }
+            }
+            public String render() { return "v2"; }
+            private static void tick() { ticks++; }
+            """), " v2 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            static int ticks;
+            static class Late {
+                static String text() {
+                    Runnable r = (Runnable & java.io.Serializable) View::tick;
+                    r.run();
+                    return "late" + ticks;
+                }
+            }
+            public String render() {
+                try {
+                    return Late.text();
+                } catch (Throwable t) { // like TamboUI's error screen
+                    return t.toString();
+                }
+            }
+            private static void tick() { ticks++; }
+            """));
+        assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart: " + log());
+        assertTrue(Files.exists(session.resolve(SessionLayout.RESTART_MARKER)), "restart marker missing");
+        assertLogged("restarting: app/View$Late can't be linked to methods added by hot swap");
     }
 
     @Test

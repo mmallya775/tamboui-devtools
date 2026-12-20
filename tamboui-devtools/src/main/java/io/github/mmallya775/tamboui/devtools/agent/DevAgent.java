@@ -62,7 +62,14 @@ public final class DevAgent {
             return;
         }
         exitWithSupervisor();
-        StructuralSwap structural = new StructuralSwap(config.classesDirs(), log);
+        // The callback runs inside class loading (a transformer): restart from another thread.
+        StructuralSwap structural = new StructuralSwap(
+                config.classesDirs(),
+                log,
+                reason -> Thread.ofPlatform()
+                        .daemon()
+                        .name("tamboui-dev-restart-request")
+                        .start(() -> requestRestart(reason)));
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
         AutoRestore.install(session, config.restoreState(), log);

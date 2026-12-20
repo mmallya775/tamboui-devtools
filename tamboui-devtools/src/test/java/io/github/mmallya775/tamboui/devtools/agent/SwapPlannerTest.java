@@ -56,6 +56,15 @@ class SwapPlannerTest {
                 ClassFile.of());
     }
 
+    private static int flags(byte[] bytes, String method) {
+        return ClassFile.of().parse(bytes).methods().stream()
+                .filter(m -> m.methodName().equalsString(method))
+                .findFirst()
+                .orElseThrow()
+                .flags()
+                .flagsMask();
+    }
+
     private static Set<String> members(byte[] bytes) {
         ClassModel m = ClassFile.of().parse(bytes);
         Set<String> s = new TreeSet<>();
@@ -121,6 +130,56 @@ class SwapPlannerTest {
         Analysis a = analyze(v1, v2);
         assertEquals(1, a.keptMethods().size());
         assertEquals(members(v1), members(build(a).hostBytes()));
+    }
+
+    @Test
+    void privateHelperMadeStaticMovesToTheCompanion() throws Exception {
+        // An IDE's "make static" on a helper: same name and descriptor, other kind. The JVM can't
+        // change a method's modifiers, so the static version is a new method.
+        byte[] v1 = compile(
+                "public class View { String r() { return f(\"a\"); } private String f(String s) { return s; } }");
+        byte[] v2 = compile("public class View { String r() { return f(\"a\"); } private static String f(String s) {"
+                + " return s + s; } }");
+        Analysis a = analyze(v1, v2);
+        MovedMethod m = a.moved().keySet().iterator().next();
+        assertEquals("f", m.name());
+        assertTrue(m.isStatic());
+        assertEquals(1, a.keptMethods().size());
+        Built built = build(a);
+        assertEquals(members(v1), members(built.hostBytes()));
+        assertEquals(flags(v1, "f"), flags(built.hostBytes(), "f"));
+        assertTrue(linkerCalls(built.hostBytes(), "r").contains("call"));
+    }
+
+    @Test
+    void modifiersWithoutRuntimeMeaningKeepTheJvmVersion() throws Exception {
+        byte[] v1 = compile("public class View { String r(String[] a) { return f(a); } private String f(String[] a) {"
+                + " return a[0]; } }");
+        byte[] v2 =
+                compile("public class View { String r(String... a) { return f(a); } private final String f(String..."
+                        + " a) { return a[0] + a.length; } }");
+        Analysis a = analyze(v1, v2);
+        assertTrue(a.moved().isEmpty());
+        assertFalse(a.sameShape());
+        byte[] host = build(a).hostBytes();
+        assertEquals(flags(v1, "f"), flags(host, "f"));
+        assertEquals(flags(v1, "r"), flags(host, "r"));
+    }
+
+    @Test
+    void modifierChangesWithRuntimeMeaningAreRefused() throws Exception {
+        byte[] v1 = compile("public class View { private void p() {} public void q() {} }");
+        Refusal r = assertThrows(
+                Refusal.class,
+                () -> analyze(
+                        v1, compile("public class View { private synchronized void p() {} public" + " void q() {} }")));
+        assertTrue(r.getMessage().contains("modifiers of p()V"), r.getMessage());
+        assertThrows(
+                Refusal.class,
+                () -> analyze(v1, compile("public class View { private void p() {} public final void q() {} }")));
+        assertThrows(
+                Refusal.class,
+                () -> analyze(v1, compile("public class View { private void p() {} public static void q() {} }")));
     }
 
     @Test
