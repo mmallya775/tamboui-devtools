@@ -152,6 +152,11 @@ public final class DevSession {
         // Lets DevState restore values of classes edited since they were saved (see DevState).
         args.add("--add-opens=java.base/java.io=ALL-UNNAMED");
         args.add("-D" + SessionLayout.SESSION_PROPERTY + "=" + config.sessionDir);
+        // Terminal libraries (JLine's FFM provider) call native code. Without this the JDK prints a
+        // warning onto the terminal on every start; the mvn launcher passes the same to Maven itself.
+        if (config.jvmArgs.stream().noneMatch(arg -> arg.startsWith("--enable-native-access"))) {
+            args.add("--enable-native-access=ALL-UNNAMED");
+        }
         args.addAll(config.jvmArgs);
         args.add("-classpath");
         args.add(String.join(

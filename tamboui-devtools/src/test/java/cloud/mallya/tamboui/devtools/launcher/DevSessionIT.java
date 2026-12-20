@@ -36,7 +36,7 @@ class DevSessionIT {
                 while (!Files.exists(Path.of("stop"))) {
                     state.ticks++;
                     Files.writeString(out, ProcessHandle.current().pid() + " " + state.ticks + " "
-                            + Greeter.message() + "\\n");
+                            + Greeter.message() + " " + Main.class.getModule().isNativeAccessEnabled() + "\\n");
                     Thread.sleep(50);
                 }
             }
@@ -82,6 +82,9 @@ class DevSessionIT {
         });
 
         String[] v1 = await("v1");
+        // Terminal libraries such as JLine call native code; without this the JDK prints a warning
+        // over the app's screen on every start (and future JDKs refuse the call).
+        assertEquals("true", v1[3], "native access must be enabled for the app");
 
         // Method body edit: compiled by the supervisor, swapped by the agent, same JVM, state intact.
         Files.writeString(src.resolve("app/Greeter.java"), greeter("return \"v2\";"));
@@ -156,7 +159,7 @@ class DevSessionIT {
             return null;
         }
         String[] parts = Files.readString(out).strip().split(" ");
-        return parts.length == 3 ? parts : null;
+        return parts.length == 4 ? parts : null;
     }
 
     private static void awaitFile(Path file, String prefix) throws Exception {
