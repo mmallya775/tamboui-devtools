@@ -18,6 +18,10 @@ interface UiHooks {
     default void notifySwap(int classCount, boolean recoveredFromError) {
     }
 
+    /** The supervisor may have published a new compile status: read it now. */
+    default void refreshStatus() {
+    }
+
     /**
      * Installs the overlay into {@code runner}; keeps {@code current} if that fails.
      */

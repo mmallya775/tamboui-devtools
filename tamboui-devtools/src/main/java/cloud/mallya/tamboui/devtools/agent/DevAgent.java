@@ -67,13 +67,18 @@ public final class DevAgent {
         inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
 
+        DirectoryWatcher watcher;
         try {
-            new DirectoryWatcher("tamboui-dev-classes", config.classesDirs(), Duration.ofMillis(250),
+            watcher = new DirectoryWatcher("tamboui-dev-classes", config.classesDirs(), Duration.ofMillis(250),
                     DevAgent::onClassesChanged).start();
         } catch (IOException e) {
             log.info("cannot watch " + config.classesDirs() + ": " + e);
             return;
         }
+        PokeServer.start(session, () -> {
+            ui.refreshStatus();
+            watcher.scanNow();
+        }, log);
         log.info("agent ready (hotswap=" + config.hotswap() + ", pid=" + ProcessHandle.current().pid() + ")");
     }
 

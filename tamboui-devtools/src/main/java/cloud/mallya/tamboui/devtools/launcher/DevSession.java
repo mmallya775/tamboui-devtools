@@ -82,10 +82,12 @@ public final class DevSession {
         log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
 
         try (DirectoryWatcher watcher = new DirectoryWatcher("tamboui-dev-sources", watched,
-                Duration.ofMillis(150), this::onSourcesChanged).start()) {
+                Duration.ofMillis(50), this::onSourcesChanged).start()) {
+            build.warmUp();
             int exitCode;
             while (true) {
                 Files.deleteIfExists(restartMarker());
+                Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.AGENT_PORT_FILE));
                 // Only changes made after this launch may trigger the next one; draining here (not
                 // after the app exits) keeps a fix saved right as the app crashed from being lost.
                 relaunch.drainPermits();
@@ -219,10 +221,14 @@ public final class DevSession {
             }
         }
         if (!saved.isEmpty() || !removed.isEmpty()) {
-            if (!compile(saved, removed)) {
+            boolean compiled = compile(saved, removed);
+            AgentPoke.poke(config.sessionDir); // swap now / show the new status now
+            if (!compiled) {
                 return;
             }
             anyChange = true;
+        } else if (anyChange) {
+            AgentPoke.poke(config.sessionDir);
         }
         if (anyChange && !appRunning) {
             relaunch.release();

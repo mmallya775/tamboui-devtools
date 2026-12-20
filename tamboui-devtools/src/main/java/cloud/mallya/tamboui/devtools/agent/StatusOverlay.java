@@ -114,7 +114,12 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         buffer.setString(x, y, shown, style);
     }
 
-    void pollStatus() {
+    @Override
+    public void refreshStatus() {
+        pollStatus();
+    }
+
+    synchronized void pollStatus() {
         try {
             // Compare contents, not timestamps: an error and its fix can be written within the
             // timestamp granularity of the file system (1-2 s on some), which hid the fix.

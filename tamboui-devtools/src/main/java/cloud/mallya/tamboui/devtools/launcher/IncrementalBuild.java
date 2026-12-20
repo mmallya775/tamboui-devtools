@@ -48,11 +48,33 @@ final class IncrementalBuild {
     }
 
     /**
+     * Compiles a throwaway class in the background, so that javac's classes are loaded and
+     * JIT-compiled before the first real save instead of during it.
+     */
+    void warmUp() {
+        Thread thread = new Thread(() -> {
+            try {
+                Path dir = clean(config.sessionDir.resolve("warmup"));
+                Path source = dir.resolve("Warmup.java");
+                Files.writeString(source, "class Warmup { String s() { return java.util.List.of(1).toString(); } }");
+                compiler.compile(List.of(source), dir.resolve("out"));
+                clean(dir);
+                Files.delete(dir);
+            } catch (IOException | RuntimeException ignored) {
+                // only an optimisation
+            }
+        }, "tamboui-dev-javac-warmup");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    /**
      * @param saved   sources that were added or modified
      * @param removed internal names of classes whose source was deleted (already removed from
      *                the classes directory)
      */
-    Outcome build(List<Path> saved, Set<String> removed) throws IOException {
+    synchronized Outcome build(List<Path> saved, Set<String> removed) throws IOException {
         Set<Path> batch = new LinkedHashSet<>(saved);
         failed.removeIf(p -> !Files.isRegularFile(p));
         batch.addAll(failed);

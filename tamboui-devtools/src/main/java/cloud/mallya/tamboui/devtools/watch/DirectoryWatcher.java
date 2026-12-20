@@ -26,7 +26,13 @@ import java.util.stream.Stream;
  */
 public final class DirectoryWatcher implements AutoCloseable {
 
+    /** Rescan interval when the OS reports changes itself (Linux inotify, Windows). */
     private static final long FALLBACK_SCAN_MILLIS = 2_000;
+    /**
+     * Rescan interval when the JDK has no native file watching and only polls, every 2-10 s (macOS).
+     * Scanning a source or classes tree is cheap, so poll often ourselves.
+     */
+    private static final long POLLING_SCAN_MILLIS = 300;
 
     private final List<Path> roots;
     private final Duration debounce;
@@ -34,6 +40,7 @@ public final class DirectoryWatcher implements AutoCloseable {
     private final WatchService watchService;
     private final Set<Path> registered = new HashSet<>();
     private final Thread thread;
+    private final long fallbackScanMillis;
     private volatile boolean running = true;
     private DirectorySnapshot snapshot;
 
@@ -50,6 +57,8 @@ public final class DirectoryWatcher implements AutoCloseable {
         this.debounce = debounce;
         this.listener = listener;
         this.watchService = FileSystems.getDefault().newWatchService();
+        this.fallbackScanMillis = watchService.getClass().getName().contains("Polling")
+                ? POLLING_SCAN_MILLIS : FALLBACK_SCAN_MILLIS;
         this.snapshot = DirectorySnapshot.take(this.roots);
         registerAll();
         this.thread = new Thread(this::loop, name);
@@ -83,7 +92,7 @@ public final class DirectoryWatcher implements AutoCloseable {
         long lastScan = System.currentTimeMillis();
         try {
             while (running) {
-                WatchKey key = watchService.poll(FALLBACK_SCAN_MILLIS, TimeUnit.MILLISECONDS);
+                WatchKey key = watchService.poll(fallbackScanMillis, TimeUnit.MILLISECONDS);
                 boolean triggered = false;
                 // Drain until things are quiet for the debounce period.
                 while (key != null) {
@@ -96,7 +105,7 @@ public final class DirectoryWatcher implements AutoCloseable {
                     return;
                 }
                 long now = System.currentTimeMillis();
-                if (triggered || now - lastScan >= FALLBACK_SCAN_MILLIS) {
+                if (triggered || now - lastScan >= fallbackScanMillis) {
                     lastScan = now;
                     registerAll();
                     try {

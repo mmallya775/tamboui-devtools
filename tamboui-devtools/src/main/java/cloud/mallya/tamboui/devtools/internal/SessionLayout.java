@@ -24,6 +24,12 @@ public final class SessionLayout {
     /** Compile status published by the supervisor: first line OK or ERROR, then details. */
     public static final String STATUS_FILE = "compile.status";
 
+    /**
+     * Loopback port on which the agent accepts "scan now" pokes from the supervisor, so that
+     * freshly compiled classes are swapped at once instead of after file-watch debouncing.
+     */
+    public static final String AGENT_PORT_FILE = "agent.port";
+
     /** Log file of the dev session (the terminal belongs to the app while it runs). */
     public static final String LOG_FILE = "dev.log";
 
