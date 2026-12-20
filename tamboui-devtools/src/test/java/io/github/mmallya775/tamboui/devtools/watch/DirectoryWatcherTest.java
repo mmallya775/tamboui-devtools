@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 class DirectoryWatcherTest {
 
@@ -121,6 +123,7 @@ class DirectoryWatcherTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_ERR) // replaces System.err for a moment
     void failingListenerDoesNotWriteToTheTerminal() throws Exception {
         java.io.PrintStream originalErr = System.err;
         java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
