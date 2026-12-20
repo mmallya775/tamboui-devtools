@@ -13,6 +13,16 @@ import java.util.Objects;
  */
 public final class DevConfig {
 
+    /**
+     * A set of sources compiled into one classes directory: the app module, or another module
+     * of the build whose classes directory is on the app's classpath.
+     *
+     * @param sourceDirs   Java source roots to watch and compile
+     * @param resourceDirs resource roots to watch and copy
+     * @param classesDir   where its classes go
+     */
+    record Module(List<Path> sourceDirs, List<Path> resourceDirs, Path classesDir) {}
+
     final String mainClass;
     final List<String> appArgs;
     final List<String> jvmArgs;
@@ -33,6 +43,8 @@ public final class DevConfig {
     final boolean overlay;
     final boolean restoreState;
     final boolean fastStartup;
+    /** The app module first, then the other modules whose sources are compiled on save. */
+    final List<Module> modules;
 
     private DevConfig(Builder b) {
         this.mainClass = Objects.requireNonNull(b.mainClass, "mainClass");
@@ -63,6 +75,28 @@ public final class DevConfig {
         this.overlay = b.overlay;
         this.restoreState = b.restoreState;
         this.fastStartup = b.fastStartup;
+        List<Module> all = new ArrayList<>();
+        all.add(new Module(sourceDirs, resourceDirs, classesDir));
+        for (Module m : b.modules) {
+            Module module = new Module(
+                    absolute(m.sourceDirs()),
+                    absolute(m.resourceDirs()),
+                    m.classesDir().toAbsolutePath().normalize());
+            if (all.stream().noneMatch(other -> other.classesDir().equals(module.classesDir()))) {
+                all.add(module);
+            }
+        }
+        this.modules = List.copyOf(all);
+    }
+
+    /** Source roots of every module. */
+    List<Path> allSourceDirs() {
+        return modules.stream().flatMap(m -> m.sourceDirs().stream()).toList();
+    }
+
+    /** Classes directories of every module, the app module's first. */
+    List<Path> allClassesDirs() {
+        return modules.stream().map(Module::classesDir).toList();
     }
 
     /**
@@ -112,8 +146,25 @@ public final class DevConfig {
         private boolean overlay = true;
         private boolean restoreState = true;
         private boolean fastStartup = true;
+        private final List<Module> modules = new ArrayList<>();
 
         private Builder() {}
+
+        /**
+         * Adds another module of the build whose sources are compiled on save, like the app's.
+         * Its classes directory should be on the runtime classpath, so that the agent swaps
+         * its classes.
+         *
+         * @param sourceDirs   its Java source roots
+         * @param resourceDirs its resource roots
+         * @param classesDir   its classes directory
+         * @return this
+         */
+        public Builder module(List<Path> sourceDirs, List<Path> resourceDirs, Path classesDir) {
+            modules.add(
+                    new Module(List.copyOf(sourceDirs), List.copyOf(resourceDirs), Objects.requireNonNull(classesDir)));
+            return this;
+        }
 
         /** @param v fully qualified main class @return this */
         public Builder mainClass(String v) {

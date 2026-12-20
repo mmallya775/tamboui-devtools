@@ -81,9 +81,9 @@ final class SourceCompiler {
             options.add(outputDir.toString());
             options.add("-classpath");
             options.add(join(withClassesFirst(config.compileClasspath)));
-            if (!config.sourceDirs.isEmpty()) {
+            if (!config.allSourceDirs().isEmpty()) {
                 options.add("-sourcepath");
-                options.add(join(config.sourceDirs));
+                options.add(join(config.allSourceDirs()));
             }
             if (config.release != null) {
                 options.add("--release");
@@ -223,10 +223,9 @@ final class SourceCompiler {
     }
 
     private List<Path> withClassesFirst(List<Path> classpath) {
-        List<Path> result = new ArrayList<>();
-        result.add(config.classesDir);
+        List<Path> result = new ArrayList<>(config.allClassesDirs());
         for (Path p : classpath) {
-            if (!p.equals(config.classesDir)) {
+            if (!result.contains(p)) {
                 result.add(p);
             }
         }

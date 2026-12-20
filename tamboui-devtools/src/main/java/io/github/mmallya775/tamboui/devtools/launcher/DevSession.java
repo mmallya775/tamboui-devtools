@@ -75,8 +75,11 @@ public final class DevSession {
         Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
         Runtime.getRuntime().addShutdownHook(killChild);
 
-        List<Path> watched = new ArrayList<>(config.sourceDirs);
-        watched.addAll(config.resourceDirs);
+        List<Path> watched = new ArrayList<>();
+        for (DevConfig.Module module : config.modules) {
+            watched.addAll(module.sourceDirs());
+            watched.addAll(module.resourceDirs());
+        }
         log.info("dev session started: main=" + config.mainClass + ", watching " + watched);
         log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
 
@@ -226,7 +229,7 @@ public final class DevSession {
             if (IgnoredFiles.isIgnored(change.relative())) {
                 continue;
             }
-            if (config.sourceDirs.contains(change.root())) {
+            if (config.allSourceDirs().contains(change.root())) {
                 if (!change.hasExtension(".java")) {
                     continue;
                 }
@@ -297,7 +300,12 @@ public final class DevSession {
     }
 
     private void syncResource(FileChange change) {
-        Path target = config.classesDir.resolve(change.relative());
+        Path classesDir = config.modules.stream()
+                .filter(m -> m.resourceDirs().contains(change.root()))
+                .map(DevConfig.Module::classesDir)
+                .findFirst()
+                .orElse(config.classesDir);
+        Path target = classesDir.resolve(change.relative());
         try {
             if (change.kind() == FileChange.Kind.REMOVED) {
                 Files.deleteIfExists(target);

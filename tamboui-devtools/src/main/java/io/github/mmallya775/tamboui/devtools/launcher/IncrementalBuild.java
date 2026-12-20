@@ -43,6 +43,8 @@ final class IncrementalBuild {
     private final Set<Path> failed = new LinkedHashSet<>();
     /** Classes javac produced from each source during this session. */
     private final Map<Path, Set<String>> origins = new HashMap<>();
+    /** Classes directory of each class in staging, from the source javac compiled it from. */
+    private final Map<String, Path> routes = new HashMap<>();
 
     IncrementalBuild(DevConfig config, SourceCompiler compiler) {
         this.config = config;
@@ -98,6 +100,7 @@ final class IncrementalBuild {
         SourceCompiler.Result result = compiler.compile(List.copyOf(batch), clean(staging));
         Set<String> stale = Set.of();
         if (result.success()) {
+            route(result.outputs());
             // Classes the batch no longer declares (a removed nested class, a second top-level
             // class) must vanish too, and whatever still uses them must fail to compile now
             // rather than at runtime: compile again without them on the classpath.
@@ -108,6 +111,9 @@ final class IncrementalBuild {
             if (!dependents.isEmpty() || !stale.isEmpty()) {
                 batch.addAll(dependents);
                 result = compiler.compile(List.copyOf(batch), clean(staging), stale);
+                if (result.success()) {
+                    route(result.outputs());
+                }
             }
         }
         if (!result.success()) {
@@ -117,7 +123,7 @@ final class IncrementalBuild {
         failed.clear();
         publish();
         for (String name : stale) {
-            Files.deleteIfExists(config.classesDir.resolve(name + ".class"));
+            Files.deleteIfExists(publishedFile(name));
         }
         remember(result.outputs());
         return new Outcome(result, List.copyOf(batch));
@@ -152,7 +158,7 @@ final class IncrementalBuild {
         if (known != null) {
             Set<String> result = new LinkedHashSet<>();
             for (String name : known) {
-                if (Files.isRegularFile(config.classesDir.resolve(name + ".class"))) {
+                if (Files.isRegularFile(publishedFile(name))) {
                     result.add(name);
                 }
             }
@@ -167,11 +173,12 @@ final class IncrementalBuild {
                         rel.getParent() == null
                                 ? ""
                                 : rel.getParent().toString().replace('\\', '/') + "/"));
+        Path classesDir = moduleOf(key).classesDir();
 
         Set<String> result = new LinkedHashSet<>();
         String fileName = key.getFileName().toString();
         for (String pkg : packages) {
-            Path dir = pkg.isEmpty() ? config.classesDir : config.classesDir.resolve(pkg);
+            Path dir = pkg.isEmpty() ? classesDir : classesDir.resolve(pkg);
             if (!Files.isDirectory(dir)) {
                 continue;
             }
@@ -207,8 +214,9 @@ final class IncrementalBuild {
      */
     private Set<String> deleteClassesOf(Path source) throws IOException {
         Set<String> deleted = publishedClassesOf(source, Set.of());
+        Path classesDir = moduleOf(source.toAbsolutePath().normalize()).classesDir();
         for (String name : deleted) {
-            Files.deleteIfExists(config.classesDir.resolve(name + ".class"));
+            Files.deleteIfExists(classesDir.resolve(name + ".class"));
         }
         origins.remove(source.toAbsolutePath().normalize());
         return deleted;
@@ -219,7 +227,47 @@ final class IncrementalBuild {
     }
 
     private java.util.Optional<Path> relativeToSourceDir(Path source) {
-        return config.sourceDirs.stream().filter(source::startsWith).findFirst().map(dir -> dir.relativize(source));
+        return config.allSourceDirs().stream()
+                .filter(source::startsWith)
+                .findFirst()
+                .map(dir -> dir.relativize(source));
+    }
+
+    /** The module a source belongs to; the app module for sources outside every module. */
+    private DevConfig.Module moduleOf(Path source) {
+        for (DevConfig.Module module : config.modules) {
+            if (module.sourceDirs().stream().anyMatch(source::startsWith)) {
+                return module;
+            }
+        }
+        return config.modules.getFirst();
+    }
+
+    /**
+     * Records where each class javac just wrote belongs: the classes directory of its source's
+     * module.
+     */
+    private void route(Map<Path, Set<String>> outputs) {
+        routes.clear();
+        outputs.forEach((source, names) -> {
+            Path dir = moduleOf(source).classesDir();
+            names.forEach(name -> routes.put(name, dir));
+        });
+    }
+
+    /**
+     * Where a class is (or goes) in the classes directories: where javac's last output was routed,
+     * else the first classes directory that has it, else the app module's.
+     */
+    private Path publishedFile(String internalName) {
+        Path dir = routes.get(internalName);
+        if (dir == null) {
+            dir = config.allClassesDirs().stream()
+                    .filter(d -> Files.isRegularFile(d.resolve(internalName + ".class")))
+                    .findFirst()
+                    .orElse(config.classesDir);
+        }
+        return dir.resolve(internalName + ".class");
     }
 
     private static String packageOf(String internalName) {
@@ -231,7 +279,7 @@ final class IncrementalBuild {
         Set<String> changed = new LinkedHashSet<>();
         for (Path staged : classFiles(staging)) {
             Path rel = staging.relativize(staged);
-            Path published = config.classesDir.resolve(rel);
+            Path published = publishedFile(internalName(rel));
             if (!Files.exists(published)) {
                 continue; // a new class: nothing was compiled against it yet
             }
@@ -250,15 +298,17 @@ final class IncrementalBuild {
      */
     private Set<Path> dependentsOf(Set<String> classes, Set<Path> exclude) throws IOException {
         Set<Path> result = new LinkedHashSet<>();
-        for (Path classFile : classFiles(config.classesDir)) {
-            String self = internalName(config.classesDir.relativize(classFile));
-            if (classes.contains(self)) {
-                continue;
-            }
-            byte[] bytes = Files.readAllBytes(classFile);
-            Set<String> refs = ClassApi.referencedClasses(bytes);
-            if (classes.stream().anyMatch(refs::contains)) {
-                sourceOf(self, bytes).ifPresent(result::add);
+        for (Path classesDir : config.allClassesDirs()) {
+            for (Path classFile : classFiles(classesDir)) {
+                String self = internalName(classesDir.relativize(classFile));
+                if (classes.contains(self)) {
+                    continue;
+                }
+                byte[] bytes = Files.readAllBytes(classFile);
+                Set<String> refs = ClassApi.referencedClasses(bytes);
+                if (classes.stream().anyMatch(refs::contains)) {
+                    sourceOf(self, bytes).ifPresent(result::add);
+                }
             }
         }
         Pattern names = namePattern(classes);
@@ -277,7 +327,7 @@ final class IncrementalBuild {
         int slash = internalName.lastIndexOf('/');
         String pkg = slash < 0 ? "" : internalName.substring(0, slash + 1);
         return ClassApi.sourceFile(bytes)
-                .flatMap(file -> config.sourceDirs.stream()
+                .flatMap(file -> config.allSourceDirs().stream()
                         .map(dir -> dir.resolve(pkg + file))
                         .filter(Files::isRegularFile)
                         .findFirst());
@@ -303,7 +353,10 @@ final class IncrementalBuild {
      */
     private void publish() throws IOException {
         for (Path staged : allFiles(staging)) {
-            Path target = config.classesDir.resolve(staging.relativize(staged));
+            Path rel = staging.relativize(staged);
+            Path target = rel.toString().endsWith(".class")
+                    ? publishedFile(internalName(rel))
+                    : config.classesDir.resolve(rel);
             Files.createDirectories(target.getParent());
             try {
                 Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -316,7 +369,7 @@ final class IncrementalBuild {
 
     private List<Path> javaFiles() throws IOException {
         List<Path> files = new ArrayList<>();
-        for (Path dir : config.sourceDirs) {
+        for (Path dir : config.allSourceDirs()) {
             for (Path p : allFiles(dir)) {
                 if (p.getFileName().toString().endsWith(".java")) {
                     files.add(p);

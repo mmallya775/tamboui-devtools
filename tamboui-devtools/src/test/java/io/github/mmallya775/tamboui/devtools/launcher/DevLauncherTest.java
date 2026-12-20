@@ -41,4 +41,24 @@ class DevLauncherTest {
     void requiresMainClass() {
         assertThrows(IllegalArgumentException.class, () -> DevLauncher.parse(new String[] {"--classes", "x"}));
     }
+
+    @Test
+    void parsesOtherModules() {
+        DevConfig c = DevLauncher.parse(new String[] {
+            "--main", "com.acme.App",
+            "--classes", "app/classes",
+            "--sources", "app/src",
+            "--module", "classes=lib/classes,sources=lib/src" + java.io.File.pathSeparator + "lib/gen,resources=lib/res"
+        });
+        assertEquals(2, c.modules.size());
+        DevConfig.Module lib = c.modules.get(1);
+        assertEquals(Path.of("lib/classes").toAbsolutePath(), lib.classesDir());
+        assertEquals(
+                List.of(Path.of("lib/src").toAbsolutePath(), Path.of("lib/gen").toAbsolutePath()), lib.sourceDirs());
+        assertEquals(List.of(Path.of("lib/res").toAbsolutePath()), lib.resourceDirs());
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> DevLauncher.parse(
+                        new String[] {"--main", "a.B", "--classes", "x", "--module", "classes=lib/classes"}));
+    }
 }
