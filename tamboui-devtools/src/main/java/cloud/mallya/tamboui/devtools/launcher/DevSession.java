@@ -65,6 +65,12 @@ public final class DevSession {
      * @throws InterruptedException if interrupted
      */
     public int run() throws IOException, InterruptedException {
+        try (SessionLock lock = SessionLock.acquire(config.sessionDir)) {
+            return runLocked();
+        }
+    }
+
+    private int runLocked() throws IOException, InterruptedException {
         prepareSessionDir();
         Path agentJar = AgentJarLocator.locate(config.sessionDir);
         Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
