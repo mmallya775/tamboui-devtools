@@ -11,7 +11,7 @@ layout constraints, element structure) and checks that
   * the screen shows the same scroll window, selection, focus and text as before.
 
 It also checks that fixing an exception thrown by render code brings the app straight back, and
-records what a structural edit (a new field, so a restart) loses.
+checks that a structural edit (a new field, so a restart) restores that state automatically.
 
     pip install pyte
     mvn install                        # the examples use the installed plugin
@@ -43,7 +43,10 @@ class App:
 
     def close(self):
         self.session.kill()
-        shutil.rmtree(self.work, ignore_errors=True)
+        if os.environ.get("KEEP_WORK"):  # keep the copy and its dev.log for debugging
+            print(f"kept {self.work}")
+        else:
+            shutil.rmtree(self.work, ignore_errors=True)
 
     # --- screen -------------------------------------------------------------------------------
 
@@ -97,6 +100,16 @@ class App:
     def pids(self):
         return re.findall(r"app started \(pid (\d+)\)", self.log_text())
 
+    def runs_started(self):
+        """How many runs have reached TuiRunner, i.e. own the terminal and draw."""
+        return self.log_text().count("TuiRunner started")
+
+    def wait_restarted(self, runs_before, predicate, what):
+        """Waits until a new run has taken over the terminal, then until predicate(screen) holds.
+        Until then the screen still shows the old run's last frame."""
+        self.wait(lambda t: self.runs_started() > runs_before, "the new run to take over the terminal", 60)
+        self.wait(predicate, what)
+
     def swaps(self):
         return self.log_text().count("hot-swapped")
 
@@ -146,7 +159,7 @@ def stateful_snapshot(app, tab):
     if current != tab:
         app.keys((RIGHT if tab > current else LEFT) * abs(tab - current), rf"tab={tab}")
     text = app.text()
-    rows = {0: r"Item \d{3}", 1: r"R\d{3}", 2: r"Line \d{3}"}[tab]
+    rows = {0: r"(?:Item|Entry) \d{3}", 1: r"R\d{3}", 2: r"Line \d{3}"}[tab]
     visible = re.findall(rows, text)
     highlighted = re.findall(r">> (" + rows + ")", text)
     state = re.findall(r"(?:list|table) sel=\S+ off=\d+|text scroll=\d+", text)
@@ -237,12 +250,22 @@ def test_stateful(check):
         check("stateful: edited field initializer does not change existing state (expected)",
               "Item 056" in app.text() and "Entry" not in app.text() and app.pids() == pid)
 
-        # A structural edit (new field) can't be swapped: the app restarts and, without DevState,
-        # every selection and offset starts over. Recorded, not a failure.
+        # A structural edit (new field) can't be swapped: the app restarts, and the automatic
+        # restore brings back every selection and offset, with no DevState in the app.
+        before = [stateful_snapshot(app, tab) for tab in (0, 1, 2)]
+        runs = app.runs_started()
         app.edit("AppState.java", "    int textScroll;", "    int textScroll;\n    int extra;")
-        app.wait(lambda t: len(app.pids()) > len(pid) and "list sel=0 off=0" in t, "restart", 60)
-        check("stateful: structural edit restarts (state starts over without DevState)",
-              "list sel=0 off=0" in app.text())
+        # The snapshots leave the app on tab 2; the restore brings that tab back too.
+        app.wait_restarted(runs, lambda t: "tab=2" in t and all(line in t for line in before[0][2]),
+                           "the restored state")
+        after = [stateful_snapshot(app, tab) for tab in (0, 1, 2)]
+        # The list items come from the field initializer edited above ("Item" -> "Entry"): the
+        # edited code wins for them, while selections and offsets come back.
+        check("stateful: structural edit restarts and restores lists, table and scroll",
+              len(app.pids()) > len(pid) and "restored" in app.log_text()
+              and after[0][1] == ["Entry 056"] and repr(after).replace("Entry", "Item") == repr(before),
+              "".join(f"\n  tab {i}: {b} != {a}" for i, (b, a) in enumerate(zip(before, after)) if b != a)
+              + "\n" + app.text())
 
         app.session.send("q")
         check("stateful: quits with exit 0", app.session.finish() == 0)
@@ -322,15 +345,25 @@ def test_toolkit(check):
         check("toolkit: typing still goes to the same input after the swaps",
               "Alice" in app.text() and "hello world!" in app.text())
 
+        before_restart = toolkit_snapshot(app)
+        runs = app.runs_started()
         app.edit("ToolkitDemo.java", "    final TextInputState note = new TextInputState();",
                  "    final TextInputState note = new TextInputState();\n    int extra;")
-        app.wait(lambda t: len(app.pids()) > len(pid) and "selected=0" in t, "restart", 60)
+        app.wait_restarted(runs, lambda t: "focus=" in t and "Alice" in t, "the restored state")
         snap = toolkit_snapshot(app)
-        check("toolkit: structural edit restarts (state starts over)",
-              snap["focus"] == "fruits" and not snap["name"], str(snap))
+        # The list window is compared by its edges: text printed to the console between the two
+        # runs can cover a row here, because this emulator has no alternate screen to hide it.
+        def window(sn):
+            return {**sn, "visible": sn["visible"][:1] + sn["visible"][-1:]}
+
+        check("toolkit: structural edit restarts and restores list, text and focus",
+              len(app.pids()) > len(pid) and "restored" in app.log_text()
+              and window(snap) == window(before_restart), "".join(f"\n  {k}: {before_restart[k]} != {snap[k]}" for k in snap if snap[k] != before_restart[k])
+              + "\n" + app.text())
 
         app.session.send("\x03")
-        check("toolkit: quits with exit 0", app.session.finish() == 0)
+        code = app.session.finish()
+        check("toolkit: quits with exit 0", code == 0, f"exit code {code}\n{app.text()}")
     finally:
         app.close()
 
