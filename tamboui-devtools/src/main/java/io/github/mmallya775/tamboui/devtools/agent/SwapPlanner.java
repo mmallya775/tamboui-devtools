@@ -167,6 +167,8 @@ final class SwapPlanner {
      * @param moved           methods to put into a companion, with their compiled models
      * @param keptMethods     methods the new version lacks, kept from the JVM version
      * @param keptFields      fields the new version lacks, kept from the JVM version
+     * @param fieldOrder      name and type of every field of the JVM version, in its order, which
+     *                        class redefinition requires
      * @param droppedFields   names of added constant fields that are left out
      * @param lambdaNamesUsed every lambda method name the host has used so far
      * @param jvmFlags        methods (name and descriptor) whose modifiers changed in ways without
@@ -179,6 +181,7 @@ final class SwapPlanner {
             Map<MovedMethod, MethodModel> moved,
             List<MethodModel> keptMethods,
             List<FieldModel> keptFields,
+            List<String> fieldOrder,
             Set<String> droppedFields,
             Set<String> lambdaNamesUsed,
             Map<String, Integer> jvmFlags) {
@@ -190,6 +193,7 @@ final class SwapPlanner {
                     && keptMethods.isEmpty()
                     && keptFields.isEmpty()
                     && droppedFields.isEmpty()
+                    && next.fields().stream().map(SwapPlanner::fieldId).toList().equals(fieldOrder)
                     && renames.entrySet().stream().allMatch(e -> e.getKey().equals(e.getValue()));
         }
     }
@@ -304,14 +308,12 @@ final class SwapPlanner {
             }
         });
 
-        Map<String, FieldModel> jvmFields = new HashMap<>();
-        jvm.fields()
-                .forEach(f -> jvmFields.put(
-                        f.fieldName().stringValue() + " " + f.fieldType().stringValue(), f));
+        Map<String, FieldModel> jvmFields = new LinkedHashMap<>();
+        jvm.fields().forEach(f -> jvmFields.put(fieldId(f), f));
         Set<String> nextFields = new HashSet<>();
         Set<String> dropped = new HashSet<>();
         for (FieldModel f : next.fields()) {
-            String id = f.fieldName().stringValue() + " " + f.fieldType().stringValue();
+            String id = fieldId(f);
             nextFields.add(id);
             if (!jvmFields.containsKey(id)) {
                 if (!isConstant(f)) {
@@ -335,7 +337,21 @@ final class SwapPlanner {
         if ((lambdasMoved || renamed) && next.methods().stream().anyMatch(m -> name(m).equals("$deserializeLambda$"))) {
             throw new Refusal("serializable lambdas changed");
         }
-        return new Analysis(host, next, renames, moved, kept, keptFields, dropped, Set.copyOf(used), jvmFlags);
+        return new Analysis(
+                host,
+                next,
+                renames,
+                moved,
+                kept,
+                keptFields,
+                List.copyOf(jvmFields.keySet()),
+                dropped,
+                Set.copyOf(used),
+                jvmFlags);
+    }
+
+    private static String fieldId(FieldModel f) {
+        return f.fieldName().stringValue() + " " + f.fieldType().stringValue();
     }
 
     private static boolean isConstant(FieldModel f) {
@@ -520,6 +536,7 @@ final class SwapPlanner {
         Rewriter hostRewriter = new Rewriter(host, a.renames(), index, a.droppedFields(), null);
         Set<String> movedIds = new HashSet<>();
         a.moved().keySet().forEach(m -> movedIds.add(m.name() + m.desc()));
+        Map<String, FieldModel> nextFields = new HashMap<>();
 
         byte[] hostBytes = cf.transformClass(a.next(), new ClassTransform() {
             @Override
@@ -552,15 +569,20 @@ final class SwapPlanner {
                                     }
                                 });
                     }
-                    case FieldModel f
-                    when a.droppedFields().contains(f.fieldName().stringValue()) -> {}
+                    case FieldModel f -> nextFields.put(fieldId(f), f); // added at the end, in the JVM's order
                     default -> cb.with(ce);
                 }
             }
 
             @Override
             public void atEnd(ClassBuilder cb) {
-                a.keptFields().forEach(cb::with);
+                // Dropped constants are not in the order; kept fields come from the JVM version.
+                for (FieldModel f : a.keptFields()) {
+                    nextFields.putIfAbsent(fieldId(f), f);
+                }
+                for (String id : a.fieldOrder()) {
+                    cb.with(nextFields.get(id));
+                }
                 a.keptMethods().forEach(cb::with);
             }
         });
