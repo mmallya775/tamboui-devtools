@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.example</groupId>
+    <artifactId>counter-app</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <name>TamboUI DevTools example: counter</name>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <tamboui.version>0.7.0</tamboui.version>
+        <tamboui-devtools.version>0.1.0-SNAPSHOT</tamboui-devtools.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-tui</artifactId>
+            <version>${tamboui.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-widgets</artifactId>
+            <version>${tamboui.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-jline3-backend</artifactId>
+            <version>${tamboui.version}</version>
+        </dependency>
+
+        <!-- Optional: only needed for DevState (state kept across restarts). -->
+        <dependency>
+            <groupId>devtools.tamboui</groupId>
+            <artifactId>tamboui-devtools</artifactId>
+            <version>${tamboui-devtools.version}</version>
+            <optional>true</optional>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- The one entry needed for hot reload: run with `mvn tamboui-dev:run` -->
+            <plugin>
+                <groupId>devtools.tamboui</groupId>
+                <artifactId>tamboui-devtools-maven-plugin</artifactId>
+                <version>${tamboui-devtools.version}</version>
+                <configuration>
+                    <mainClass>com.example.counter.CounterApp</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
