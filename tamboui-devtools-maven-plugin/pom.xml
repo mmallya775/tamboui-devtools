@@ -70,6 +70,32 @@
                     </execution>
                 </executions>
             </plugin>
+
+            <!-- Integration tests: real Maven builds of the projects in src/it running tamboui-dev:run
+                 with small apps that print what they got and exit. -Dinvoker.skip skips them,
+                 -Dinvoker.test=run-app runs one. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-invoker-plugin</artifactId>
+                <configuration>
+                    <cloneProjectsTo>${project.build.directory}/it</cloneProjectsTo>
+                    <cloneClean>true</cloneClean>
+                    <postBuildHookScript>verify</postBuildHookScript>
+                    <streamLogsOnFailures>true</streamLogsOnFailures>
+                    <parallelThreads>1C</parallelThreads>
+                    <timeoutInSeconds>60</timeoutInSeconds>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>integration-test</id>
+                        <goals>
+                            <goal>install</goal>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 </project>

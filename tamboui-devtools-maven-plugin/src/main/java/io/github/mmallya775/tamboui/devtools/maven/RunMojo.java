@@ -4,13 +4,13 @@ import io.github.mmallya775.tamboui.devtools.launcher.DevConfig;
 import io.github.mmallya775.tamboui.devtools.launcher.DevSession;
 import java.io.Console;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.apache.maven.execution.MavenSession;
-import org.apache.maven.model.Plugin;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugins.annotations.Execute;
@@ -19,7 +19,6 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
-import org.codehaus.plexus.util.xml.Xpp3Dom;
 
 /**
  * Runs the application in dev mode: code changes are compiled as you save and hot-swapped into the
@@ -43,8 +42,9 @@ public class RunMojo extends AbstractMojo {
     private MavenSession session;
 
     /**
-     * Main class of the app. Defaults to the {@code exec.mainClass} property or the
-     * {@code mainClass} configured for exec-maven-plugin.
+     * Main class of the app. Defaults to the {@code exec.mainClass} property, the {@code mainClass}
+     * configured for exec-maven-plugin or the manifest {@code mainClass} of maven-jar-plugin. If none
+     * is set and the compiled classes contain exactly one main method, that class is used.
      */
     @Parameter(property = "tamboui.mainClass")
     private String mainClass;
@@ -135,29 +135,18 @@ public class RunMojo extends AbstractMojo {
             getLog().info("tamboui-dev:run skipped");
             return;
         }
-        boolean multiModule = session.getProjects().size() > 1;
         if ("pom".equals(project.getPackaging())) {
             getLog().info("Skipping " + project.getArtifactId() + ": pom packaging");
             return;
         }
-        String main = resolveMainClass();
+        MavenProject built = executedProject != null ? executedProject : project;
+        Path classes = Path.of(built.getBuild().getOutputDirectory());
+        String main = resolveMainClass(classes);
         if (main == null) {
-            if (multiModule && !isLastProject()) {
-                // e.g. a library module built by -am before the app module
-                getLog().info("Skipping " + project.getArtifactId() + ": no main class configured");
-                return;
-            }
-            throw new MojoExecutionException("""
-                No main class configured. Either add
-                    <configuration><mainClass>com.example.App</mainClass></configuration>
-                to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
-                or pass -Dtamboui.mainClass=com.example.App\
-                """);
+            return;
         }
         warnIfNoTerminal();
 
-        MavenProject built = executedProject != null ? executedProject : project;
-        Path classes = Path.of(built.getBuild().getOutputDirectory());
         Path buildDir =
                 Path.of(built.getBuild().getDirectory()).toAbsolutePath().normalize();
 
@@ -237,22 +226,51 @@ public class RunMojo extends AbstractMojo {
         return projects.get(projects.size() - 1).getId().equals(project.getId());
     }
 
-    private String resolveMainClass() {
-        if (mainClass != null && !mainClass.isBlank()) {
-            return mainClass;
-        }
-        String fromProperty = project.getProperties().getProperty("exec.mainClass");
-        if (fromProperty != null && !fromProperty.isBlank()) {
-            return fromProperty;
-        }
-        Plugin exec = project.getPlugin("org.codehaus.mojo:exec-maven-plugin");
-        if (exec != null && exec.getConfiguration() instanceof Xpp3Dom dom && dom.getChild("mainClass") != null) {
-            String value = dom.getChild("mainClass").getValue();
-            if (value != null && !value.isBlank() && !value.contains("${")) {
-                return value.strip();
+    /**
+     * @return the main class, or null if this module should be skipped
+     */
+    private String resolveMainClass(Path classes) throws MojoExecutionException {
+        // In a reactor build (e.g. -pl app -am) only the app module is run; libraries built before it
+        // are skipped unless they hold the configured main class themselves.
+        boolean mayRun = session.getProjects().size() <= 1 || isLastProject();
+        String configured = MainClasses.configured(
+                mainClass,
+                session.getUserProperties(),
+                project.getProperties(),
+                project.getPlugin(MainClasses.EXEC_PLUGIN),
+                project.getPlugin(MainClasses.JAR_PLUGIN));
+        if (configured != null) {
+            if (!mayRun && !Files.exists(classes.resolve(configured.replace('.', '/') + ".class"))) {
+                getLog().info("Skipping " + project.getArtifactId() + ": " + configured + " is not in this module");
+                return null;
             }
+            return configured;
         }
-        return null;
+        if (!mayRun) {
+            getLog().info("Skipping " + project.getArtifactId() + ": no main class configured");
+            return null;
+        }
+        List<String> found;
+        try {
+            found = MainClasses.find(classes);
+        } catch (IOException e) {
+            throw new MojoExecutionException("Cannot look for a main class in " + classes, e);
+        }
+        if (found.size() == 1) {
+            getLog().info("Main class: " + found.get(0) + " (the only one found; set <mainClass> to choose)");
+            return found.get(0);
+        }
+        String how = """
+            Add
+                <configuration><mainClass>com.example.App</mainClass></configuration>
+            to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
+            or pass -Dtamboui.mainClass=com.example.App\
+            """;
+        if (found.isEmpty()) {
+            throw new MojoExecutionException("No main class configured, and none found in " + classes + ". " + how);
+        }
+        throw new MojoExecutionException(
+                "No main class configured, and several found: " + String.join(", ", found) + ". " + how);
     }
 
     private void warnIfNoTerminal() {
