@@ -35,8 +35,10 @@ import java.util.function.Supplier;
  * Outside of dev mode (a normal {@code java -jar} run) {@link #retain} simply returns
  * {@code initial.get()} and nothing is written anywhere, so it is safe to leave in production code.
  * <p>
- * Values are stored with Java serialization. If a value can no longer be read (for example its class
- * changed incompatibly) the initial value is used instead.
+ * Values are stored with Java serialization, matched to the current classes by field name: fields
+ * added since the value was saved start at their default value (0 / false / null, as field
+ * initializers and constructors do not run), removed fields are ignored. If a value can no longer be
+ * read at all (for example a field changed type) the initial value is used instead.
  */
 public final class DevState {
 
@@ -200,10 +202,47 @@ public final class DevState {
         }
     }
 
-    /** Resolves classes through the context class loader (the app's), not this class's loader. */
+    /**
+     * Resolves classes through the context class loader (the app's), and tolerates edited classes.
+     * <p>
+     * Java serialization already maps fields by name (new fields get default values, removed ones
+     * are skipped), but it refuses the object as soon as the computed {@code serialVersionUID}
+     * differs, which is the case after almost any edit to a class without an explicit one. In dev
+     * mode the supervisor opens {@code java.io} to the app, so the saved descriptor's UID can be
+     * aligned with the current class; without that access, values of edited classes are dropped.
+     */
     private static final class ContextObjectInputStream extends ObjectInputStream {
+
+        private static final java.lang.reflect.Field SUID = suidField();
+
         ContextObjectInputStream(InputStream in) throws IOException {
             super(in);
+        }
+
+        private static java.lang.reflect.Field suidField() {
+            try {
+                java.lang.reflect.Field f = ObjectStreamClass.class.getDeclaredField("suid");
+                f.setAccessible(true);
+                return f;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null; // java.io not opened: strict serialization rules apply
+            }
+        }
+
+        @Override
+        protected ObjectStreamClass readClassDescriptor() throws IOException, ClassNotFoundException {
+            ObjectStreamClass saved = super.readClassDescriptor();
+            if (SUID != null) {
+                try {
+                    ObjectStreamClass current = ObjectStreamClass.lookup(resolveClass(saved));
+                    if (current != null && current.getSerialVersionUID() != saved.getSerialVersionUID()) {
+                        SUID.set(saved, current.getSerialVersionUID());
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // let the normal checks report the problem
+                }
+            }
+            return saved;
         }
 
         @Override

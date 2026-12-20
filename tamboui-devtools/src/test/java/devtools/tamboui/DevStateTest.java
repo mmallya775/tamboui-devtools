@@ -93,6 +93,50 @@ class DevStateTest {
         assertTrue(DevState.isDevMode());
     }
 
+    @Test
+    void editedClassesAreRestoredFieldByField(@TempDir Path work) throws Exception {
+        System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
+        Path v1 = work.resolve("v1");
+        Path v2 = work.resolve("v2");
+        devtools.tamboui.testsupport.Javac.compile(work.resolve("src1"), v1, "s.State",
+                "package s; public class State implements java.io.Serializable { public int count; }");
+        // v2 adds a field and a method: a different default serialVersionUID
+        devtools.tamboui.testsupport.Javac.compile(work.resolve("src2"), v2, "s.State", """
+                package s;
+                public class State implements java.io.Serializable {
+                    public int count;
+                    public String label = "init";
+                    public int twice() { return count * 2; }
+                }
+                """);
+
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try (var loader1 = new java.net.URLClassLoader(new java.net.URL[] {v1.toUri().toURL()}, null);
+             var loader2 = new java.net.URLClassLoader(new java.net.URL[] {v2.toUri().toURL()}, null)) {
+            Thread.currentThread().setContextClassLoader(loader1);
+            Serializable before = DevState.retain("state", () -> newInstance(loader1));
+            before.getClass().getField("count").setInt(before, 7);
+            DevState.save();
+
+            simulateRestart();
+            Thread.currentThread().setContextClassLoader(loader2);
+            Serializable after = DevState.retain("state", () -> newInstance(loader2));
+            assertSame(loader2, after.getClass().getClassLoader());
+            assertEquals(7, after.getClass().getField("count").getInt(after));
+            assertEquals(null, after.getClass().getField("label").get(after), "new fields start at default");
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
+    private static Serializable newInstance(ClassLoader loader) {
+        try {
+            return (Serializable) loader.loadClass("s.State").getConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static void simulateRestart() {
         DevState.reset();
     }

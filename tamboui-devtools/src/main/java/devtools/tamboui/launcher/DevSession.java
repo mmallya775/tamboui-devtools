@@ -135,6 +135,8 @@ public final class DevSession {
             args.add("-Xshare:auto");
         }
         args.add("-javaagent:" + agentJar + "=" + config.sessionDir);
+        // Lets DevState restore values of classes edited since they were saved (see DevState).
+        args.add("--add-opens=java.base/java.io=ALL-UNNAMED");
         args.add("-D" + SessionLayout.SESSION_PROPERTY + "=" + config.sessionDir);
         args.addAll(config.jvmArgs);
         args.add("-classpath");
