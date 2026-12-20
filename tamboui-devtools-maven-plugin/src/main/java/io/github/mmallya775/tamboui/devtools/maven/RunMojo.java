@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
-import org.apache.maven.model.Resource;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugins.annotations.Execute;
@@ -35,6 +34,10 @@ public class RunMojo extends AbstractMojo {
 
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;
+
+    /** The project as the forked process-classes build left it (with roots added by other plugins). */
+    @Parameter(defaultValue = "${executedProject}", readonly = true)
+    private MavenProject executedProject;
 
     @Parameter(defaultValue = "${session}", readonly = true, required = true)
     private MavenSession session;
@@ -153,25 +156,19 @@ public class RunMojo extends AbstractMojo {
         }
         warnIfNoTerminal();
 
-        Path classes = Path.of(project.getBuild().getOutputDirectory());
+        MavenProject built = executedProject != null ? executedProject : project;
+        Path classes = Path.of(built.getBuild().getOutputDirectory());
         Path buildDir =
-                Path.of(project.getBuild().getDirectory()).toAbsolutePath().normalize();
+                Path.of(built.getBuild().getDirectory()).toAbsolutePath().normalize();
 
-        List<Path> sources = project.getCompileSourceRoots().stream()
+        List<Path> sources = built.getCompileSourceRoots().stream()
                 .map(Path::of)
                 .map(p -> p.toAbsolutePath().normalize())
                 .filter(p -> !p.startsWith(buildDir)) // generated sources are not edited by hand
                 .filter(Files::isDirectory)
+                .distinct()
                 .toList();
-        List<Path> resources = project.getResources().stream()
-                .map(Resource::getDirectory)
-                .map(Path::of)
-                .filter(Files::isDirectory)
-                .toList();
-        boolean filtered = project.getResources().stream().anyMatch(Resource::isFiltering);
-        if (filtered) {
-            getLog().warn("Resource filtering is not applied to resources copied in dev mode.");
-        }
+        List<Path> resources = ResourceRoots.watchable(built.getResources(), getLog()::warn);
 
         List<String> args = new ArrayList<>(arguments);
         List<String> jvm = new ArrayList<>(jvmArguments);
@@ -183,7 +180,7 @@ public class RunMojo extends AbstractMojo {
         }
 
         CompilerSettings compiler =
-                CompilerSettings.from(project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
+                CompilerSettings.from(built.getPlugin(CompilerSettings.COMPILER_PLUGIN), built.getProperties());
         List<String> javacArgs = new ArrayList<>(compiler.javacArgs());
         javacArgs.addAll(compilerArgs);
         if (compiler.enablePreview() && !jvm.contains("--enable-preview")) {
@@ -196,8 +193,8 @@ public class RunMojo extends AbstractMojo {
                     .mainClass(main)
                     .appArgs(args)
                     .jvmArgs(jvm)
-                    .runtimeClasspath(paths(project.getRuntimeClasspathElements()))
-                    .compileClasspath(paths(project.getCompileClasspathElements()))
+                    .runtimeClasspath(paths(built.getRuntimeClasspathElements()))
+                    .compileClasspath(paths(built.getCompileClasspathElements()))
                     .classesDir(classes)
                     .sourceDirs(sources)
                     .resourceDirs(resources)
