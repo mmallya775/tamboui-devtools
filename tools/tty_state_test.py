@@ -246,8 +246,11 @@ def test_toolkit(check):
         app.keys("?", r"hello world!\?")
         check("toolkit: the restored app takes input", "ERROR" not in app.text(), app.text())
 
-        check("toolkit: no JDK native-access warning on the terminal after the restart",
-              "restricted method" not in app.text(), app.text())
+        # Native access (JLine) and, on JDK 26+, final fields written by the state restore.
+        # The emulator has no alternate screen, so later frames can hide a warning: look at the bytes.
+        warnings = re.findall(r"(?m)^WARNING: [^\r\n]*", bytes(app.session.raw).decode("utf-8", "replace"))
+        check("toolkit: no JDK warning on the terminal after the restart",
+              "restricted method" not in app.text() and not warnings, "\n".join(warnings) or app.text())
 
         app.session.send("\x03")
         code = app.session.finish()

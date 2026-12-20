@@ -11,6 +11,8 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeModel;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.util.ArrayList;
@@ -52,6 +54,23 @@ class TuiRunnerTransformerTest {
             }
             assertTrue(returns > 0);
         }
+        // The post-render processors are stored as a modifiable list, so the badge can be added
+        // without writing the final field.
+        int wrapped = 0;
+        for (MethodModel ctor : constructors) {
+            List<Object> elements = new ArrayList<>();
+            ctor.code().orElseThrow().forEach(elements::add);
+            for (int i = 0; i < elements.size(); i++) {
+                if (elements.get(i) instanceof FieldInstruction f
+                        && f.name().equalsString(TuiRunnerTransformer.PROCESSORS_FIELD)
+                        && f.opcode() == Opcode.PUTFIELD) {
+                    wrapped++;
+                    InvokeInstruction call = (InvokeInstruction) elements.get(i - 1);
+                    assertEquals("modifiableProcessors", call.name().stringValue());
+                }
+            }
+        }
+        assertTrue(wrapped > 0);
         // The transformed class must still pass the verifier's structural checks.
         assertTrue(
                 ClassFile.of().verify(transformed).isEmpty(),
@@ -94,6 +113,14 @@ class TuiRunnerTransformerTest {
         }
         assertTrue(returns > 0);
         assertTrue(ClassFile.of().verify(transformed).isEmpty());
+    }
+
+    @Test
+    void modifiableProcessorsKeepsTheListAndAcceptsMore() {
+        List<Object> copy = RunnerRegistry.modifiableProcessors(List.of("a"));
+        copy.add("b");
+        assertEquals(List.of("a", "b"), copy);
+        assertNull(RunnerRegistry.modifiableProcessors(null));
     }
 
     @Test

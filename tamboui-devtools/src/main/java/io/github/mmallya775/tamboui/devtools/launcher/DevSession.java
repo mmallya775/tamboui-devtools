@@ -169,6 +169,11 @@ public final class DevSession {
             args.add("--enable-native-access=ALL-UNNAMED");
         }
         args.addAll(JavaRuntime.hotSwapOptions(config.javaExecutable, config.jvmArgs));
+        // JDK 26+ warns on the terminal when state restore writes a final field (JEP 500).
+        args.addAll(JavaRuntime.finalFieldOptions(config.javaExecutable, config.jvmArgs));
+        if (JavaRuntime.finalFieldMutationAllowed(config.javaExecutable, config.jvmArgs)) {
+            args.add("-D" + SessionLayout.FINAL_FIELD_MUTATION_PROPERTY + "=true");
+        }
         args.addAll(config.jvmArgs);
         args.add("-classpath");
         args.add(String.join(

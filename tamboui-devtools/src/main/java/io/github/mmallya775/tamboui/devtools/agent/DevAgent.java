@@ -72,6 +72,7 @@ public final class DevAgent {
                         .start(() -> requestRestart(reason)));
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
+        FinalFields.setLogger(log);
         AutoRestore.install(session, config.restoreState(), log);
         inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);

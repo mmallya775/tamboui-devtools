@@ -903,7 +903,7 @@ final class StateMerger {
     }
 
     private static void setNow(Field field, Object target, Object value) throws Unrestorable {
-        if (!assignable(field.getType(), value)) {
+        if (!assignable(field.getType(), value) || !FinalFields.mayWrite(field)) {
             throw new Unrestorable();
         }
         try {

@@ -61,8 +61,9 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
     }
 
     /**
-     * TuiRunner copies its post-render processors from the config into a private field. Append to
-     * that list, or replace it if it is immutable.
+     * TuiRunner copies its post-render processors from the config into a private final field, an
+     * unmodifiable list that the instrumented constructor replaces with a modifiable one. Append to
+     * it; if it is immutable anyway, replace it where writing final fields is allowed.
      */
     @SuppressWarnings("unchecked")
     private static void addProcessor(TuiRunner runner, PostRenderProcessor processor) throws Exception {
@@ -75,6 +76,10 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         try {
             processors.add(processor);
         } catch (UnsupportedOperationException | NullPointerException e) {
+            // Normally not reached: the instrumented constructor makes the list modifiable.
+            if (!FinalFields.mayWrite(field)) {
+                throw new IllegalStateException("the runner's post-render processors can't be changed", e);
+            }
             List<PostRenderProcessor> copy = new ArrayList<>(processors == null ? List.of() : processors);
             copy.add(processor);
             field.set(runner, copy);
