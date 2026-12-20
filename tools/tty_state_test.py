@@ -241,6 +241,11 @@ def test_toolkit(check):
               and window(snap) == window(before_restart), "".join(f"\n  {k}: {before_restart[k]} != {snap[k]}" for k in snap if snap[k] != before_restart[k])
               + "\n" + app.text())
 
+        # A frame that matches is not enough: an app stuck on its error screen still shows the old
+        # run's frame in this emulator. Typing must reach the restored input.
+        app.keys("?", r"hello world!\?")
+        check("toolkit: the restored app takes input", "ERROR" not in app.text(), app.text())
+
         check("toolkit: no JDK native-access warning on the terminal after the restart",
               "restricted method" not in app.text(), app.text())
 

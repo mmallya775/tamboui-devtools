@@ -81,6 +81,18 @@ class TuiRunnerTransformerTest {
         InvokeInstruction call = (InvokeInstruction) instructions.get(3);
         assertEquals(AutoRestore.class.getName().replace('.', '/'), call.owner().asInternalName());
         assertEquals("runStarting", call.name().stringValue());
+        int returns = 0;
+        for (int i = 0; i < instructions.size(); i++) {
+            if (instructions.get(i) instanceof ReturnInstruction) {
+                returns++;
+                InvokeInstruction ended = (InvokeInstruction) instructions.get(i - 1);
+                assertEquals(
+                        AutoRestore.class.getName().replace('.', '/'),
+                        ended.owner().asInternalName());
+                assertEquals("runEnded", ended.name().stringValue());
+            }
+        }
+        assertTrue(returns > 0);
         assertTrue(ClassFile.of().verify(transformed).isEmpty());
     }
 

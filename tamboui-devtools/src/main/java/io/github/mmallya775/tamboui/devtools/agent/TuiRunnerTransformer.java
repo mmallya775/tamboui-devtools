@@ -53,7 +53,8 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
 
     /**
      * Calls {@link AutoRestore#runStarting} at the start of {@code run(EventHandler, Renderer)}, so the
-     * app's state can be restored before the first frame.
+     * app's state can be restored before the first frame, and {@link AutoRestore#runEnded} before each
+     * of its returns, so a restart saves the state as the loop left it.
      */
     static final class RunEntryHook {
 
@@ -64,6 +65,7 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
                 ClassDesc.of("dev.tamboui.tui.Renderer"));
         private static final MethodTypeDesc STARTING = MethodTypeDesc.of(
                 ConstantDescs.CD_void, ConstantDescs.CD_Object, ConstantDescs.CD_Object, ConstantDescs.CD_Object);
+        private static final MethodTypeDesc ENDED = MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object);
 
         static final ClassTransform TRANSFORM = ClassTransform.transformingMethodBodies(
                 method -> method.methodName().equalsString(METHOD)
@@ -79,6 +81,10 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
 
                     @Override
                     public void accept(CodeBuilder code, CodeElement element) {
+                        if (element instanceof ReturnInstruction) {
+                            code.aload(0);
+                            code.invokestatic(ClassDesc.of(AutoRestore.class.getName()), "runEnded", ENDED);
+                        }
                         code.with(element);
                     }
                 });
