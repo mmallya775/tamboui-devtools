@@ -177,7 +177,7 @@ What to watch for:
   See [`ToolkitDemo`](../examples/toolkit-app/src/main/java/com/example/toolkit/ToolkitDemo.java).
 - **Structural edits restart.** Adding a field starts the app again. Selections, offsets, typed
   text and focus then come back through the [automatic restore](#state-across-restarts), for the
-  objects it can reach (with it turned off, as in the state test, they start over).
+  objects it can reach (with it turned off, they start over).
 
 ## State across restarts
 
@@ -247,7 +247,7 @@ AppState state = DevState.retain("app", AppState::new);   // mutate it freely
 ## Configuration
 
 Everything is optional except the main class. Each setting can go in the plugin's
-`<configuration>` or be passed with `-D` on the command line.
+`<configuration>`; those with a property can also be passed with `-D` on the command line.
 
 | Parameter | Property | Default | Description |
 |---|---|---|---|
@@ -263,6 +263,7 @@ Everything is optional except the main class. Each setting can go in the plugin'
 | `fastStartup` | `tamboui.fastStartup` | `true` | Add `-XX:TieredStopAtLevel=1 -Xshare:auto` for faster restarts |
 | `release` | `tamboui.release` | from maven-compiler-plugin | `--release` used when recompiling |
 | `compilerArgs` | | | Extra `javac` options, added to those of maven-compiler-plugin |
+| `encoding` | | `project.build.sourceEncoding`, else UTF-8 | Source encoding used when recompiling |
 | `javaExecutable` | `tamboui.java` | Maven's JDK | `java` used to run the app |
 | `sessionDirectory` | `tamboui.sessionDirectory` | `target/tamboui-dev` | Log, saved state, control files |
 | `skip` | `tamboui.skip` | `false` | Skip the goal |
@@ -334,6 +335,8 @@ Run it without arguments to list every option.
 
 | Symptom | What to do |
 |---|---|
+| "No plugin found for prefix 'tamboui-dev'" | The plugin isn't in the `pom.xml` of the directory you ran Maven in. Add it there, or run from the app module (`-pl app -am`). |
+| "Plugin io.github.mmallya775:tamboui-devtools-maven-plugin… could not be resolved" | Run `mvn install` in the DevTools repository first (see [Installation](#installation)). |
 | Nothing happens when I save | Check `target/tamboui-dev/dev.log`. Make sure the file was actually saved (Ctrl+S). |
 | "No interactive terminal detected", or a blank screen | Start it from a terminal, not an IDE Run configuration. |
 | "Another TamboUI dev session is already running" | Quit the other session, which may be in another terminal tab. |
