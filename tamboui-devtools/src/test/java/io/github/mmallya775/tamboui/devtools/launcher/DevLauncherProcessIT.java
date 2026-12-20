@@ -38,6 +38,19 @@ class DevLauncherProcessIT {
     }
 
     @Test
+    void aRelativeJavaIsFoundFromTheCurrentDirectoryLikeTheOtherPaths() throws Exception {
+        // a JDK unpacked in the project, and the app run in another directory
+        Path jdkBin = Files.createDirectories(project.resolve("jdk/bin"));
+        Files.createSymbolicLink(jdkBin.resolve("java"), Path.of(System.getProperty("java.home"), "bin", "java"));
+        Files.createDirectories(project.resolve("wd"));
+
+        Result r = run("--java", "jdk/bin/java", "--workdir", "wd");
+
+        assertEquals(0, r.exit, r.output);
+        assertTrue(r.output.contains("app exited, dev session finished"), r.output);
+    }
+
+    @Test
     void aBadOptionPrintsTheUsage() throws Exception {
         Result r = run("--no-such-option");
         assertEquals(2, r.exit, r.output);

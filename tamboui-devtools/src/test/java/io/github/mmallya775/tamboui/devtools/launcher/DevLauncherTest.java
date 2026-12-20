@@ -115,6 +115,19 @@ class DevLauncherTest {
     }
 
     @Test
+    void aJavaGivenAsAPathIsMadeAbsoluteAndABareNameIsLeftForThePath() {
+        String[] base = {"--main", "a.B", "--classes", "x", "--workdir", "elsewhere", "--java"};
+        assertEquals(abs("jdk/bin/java"), DevLauncher.parse(concat(base, "jdk/bin/java")).javaExecutable);
+        assertEquals(Path.of("java"), DevLauncher.parse(concat(base, "java")).javaExecutable);
+    }
+
+    private static String[] concat(String[] a, String b) {
+        String[] r = java.util.Arrays.copyOf(a, a.length + 1);
+        r[a.length] = b;
+        return r;
+    }
+
+    @Test
     void rejectsBadCommandLines() {
         for (String[] args : List.of(
                 new String[] {"--main", "a.B"},
