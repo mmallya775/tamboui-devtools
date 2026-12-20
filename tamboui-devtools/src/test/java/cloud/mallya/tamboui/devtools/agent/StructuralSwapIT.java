@@ -134,6 +134,38 @@ class StructuralSwapIT {
     }
 
     @Test
+    void helperWithLoopsBranchesAndExceptionHandling() throws Exception {
+        start(view(HANDLER + """
+            static class Row { final String name; Row(String n) { name = n; } }
+            private final List<Row> rows = List.of(new Row("a"), new Row("bb"), new Row("x"));
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            static class Row { final String name; Row(String n) { name = n; } }
+            private final List<Row> rows = List.of(new Row("a"), new Row("bb"), new Row("x"));
+            public String render() { return summary(rows); }
+            private String summary(List<Row> items) {
+                StringBuilder out = new StringBuilder();
+                for (Row r : items) {
+                    Object o = r.name.length() > 1 ? r : r.name;
+                    switch (r.name) {
+                        case "a" -> out.append('A');
+                        case "x" -> {
+                            try {
+                                Integer.parseInt(r.name);
+                            } catch (NumberFormatException e) {
+                                out.append("!");
+                            }
+                        }
+                        default -> out.append(o instanceof Row row ? row.name.toUpperCase() : "?");
+                    }
+                }
+                return out.toString();
+            }
+            """), " ABB! | h");
+    }
+
+    @Test
     void addedConstantsAreInlined() throws Exception {
         start(view(HANDLER + """
             public String render() { return "v1"; }
