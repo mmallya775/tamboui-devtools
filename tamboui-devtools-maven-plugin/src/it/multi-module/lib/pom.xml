@@ -8,4 +8,14 @@
     </parent>
     <artifactId>lib</artifactId>
 
+    <build>
+        <!-- Filtered: the session must not copy these raw into lib/target/classes. -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+            </resource>
+        </resources>
+    </build>
+
 </project>

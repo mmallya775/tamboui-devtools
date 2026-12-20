@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import javax.inject.Inject;
 import org.apache.maven.execution.MavenSession;
-import org.apache.maven.model.Resource;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugins.annotations.Execute;
@@ -271,7 +270,8 @@ public class RunMojo extends AbstractMojo {
             }
             List<Path> sources = sourceRoots(other);
             if (!sources.isEmpty()) {
-                config.module(sources, resourceRoots(other), classes);
+                // Filtered resources are left out, as the app module's are.
+                config.module(sources, ResourceRoots.watchable(other.getResources(), getLog()::warn), classes);
                 getLog().info("Also compiling sources of " + other.getArtifactId() + " on save");
             }
         }
@@ -283,14 +283,6 @@ public class RunMojo extends AbstractMojo {
                 .map(Path::of)
                 .map(path -> path.toAbsolutePath().normalize())
                 .filter(path -> !path.startsWith(buildDir)) // generated sources are not edited by hand
-                .filter(Files::isDirectory)
-                .toList();
-    }
-
-    private static List<Path> resourceRoots(MavenProject p) {
-        return p.getResources().stream()
-                .map(Resource::getDirectory)
-                .map(Path::of)
                 .filter(Files::isDirectory)
                 .toList();
     }
