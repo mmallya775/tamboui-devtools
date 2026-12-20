@@ -483,4 +483,61 @@ class StateMergerTest {
         assertEquals(List.of(1, 3), fresh.counts.stream().sorted().toList());
         assertEquals(List.of("z", "b"), fresh.firstTwo);
     }
+
+    /** A key whose hash code depends on a field the restore writes. */
+    static class Tag implements Comparable<Tag> {
+        String name;
+
+        Tag(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Tag t && t.name.equals(name);
+        }
+
+        @Override
+        public int hashCode() {
+            return name.hashCode();
+        }
+
+        @Override
+        public int compareTo(Tag o) {
+            return name.compareTo(o.name);
+        }
+    }
+
+    static class Tagged {
+        // declared before the tags, so they are merged before the tags' names are written
+        final Set<Tag> starred = new java.util.HashSet<>();
+        final Map<Tag, Integer> uses = new HashMap<>();
+        final java.util.TreeSet<Tag> sorted = new java.util.TreeSet<>();
+        final java.util.PriorityQueue<Tag> queue = new java.util.PriorityQueue<>();
+        final Tag a = new Tag("a");
+        final Tag b = new Tag("b");
+
+        Tagged() {
+            starred.add(a);
+            uses.put(a, 1);
+            sorted.addAll(List.of(a, b));
+            queue.addAll(List.of(a, b));
+        }
+    }
+
+    @Test
+    void hashedAndSortedCollectionsStayConsistentWhenTheirElementsChange() {
+        Tagged old = new Tagged();
+        StateSnapshot base = snap(old);
+        old.a.name = "z";
+        StateSnapshot last = snap(old);
+
+        Tagged fresh = new Tagged();
+        restore(base, last, fresh);
+        assertEquals("z", fresh.a.name);
+        assertTrue(fresh.starred.contains(fresh.a), "the set finds its element by the new hash code");
+        assertEquals(1, fresh.uses.get(fresh.a));
+        assertEquals(List.of(fresh.b, fresh.a), new ArrayList<>(fresh.sorted), "sorted by the new name");
+        assertSame(fresh.b, fresh.queue.peek());
+    }
 }

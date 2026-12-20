@@ -64,7 +64,15 @@ final class StateMerger {
     private final Set<Integer> recordsInProgress = new HashSet<>();
     private final Map<Long, Boolean> equalToLast = new HashMap<>();
     private final Map<Long, Boolean> equalToBase = new HashMap<>();
+    /** Writes into fields, arrays and atomics, applied first. */
     private final List<Runnable> actions = new ArrayList<>();
+
+    /** Collection refills, applied after the writes, so hash codes of their elements are final. */
+    private final List<Runnable> refills = new ArrayList<>();
+
+    /** Objects whose fields were written: hashed or sorted collections holding them are re-indexed. */
+    private final Set<Object> written = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     private int applied;
 
     private StateMerger(StateCapture current, StateSnapshot base, StateSnapshot last, ClassLoader loader) {
@@ -87,12 +95,10 @@ final class StateMerger {
     static int merge(StateCapture current, StateSnapshot base, StateSnapshot last, ClassLoader loader) {
         StateMerger m = new StateMerger(current, base, last, loader);
         onLargeStack(m::plan);
-        for (Runnable action : m.actions) {
-            try {
-                action.run();
-            } catch (RuntimeException e) {
-                // e.g. a collection whose add() refuses the old element: that one keeps its value
-            }
+        m.run(m.actions);
+        m.run(m.refills);
+        if (!m.written.isEmpty()) {
+            m.reindex();
         }
         return m.applied;
     }
@@ -137,6 +143,60 @@ final class StateMerger {
         }
         if (failure[0] instanceof Error e) {
             throw e;
+        }
+    }
+
+    private void run(List<Runnable> list) {
+        for (Runnable action : list) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                // e.g. a collection whose add() refuses the old element: that one keeps its value
+            }
+        }
+    }
+
+    /**
+     * Hash-based and sorted collections of this run that hold an object whose fields were written
+     * keep it in the bucket (or position) of its old hash code (or order), where lookups no longer
+     * find it. They are filled again from their own elements.
+     */
+    private void reindex() {
+        for (Node n : current.nodes) {
+            boolean ordered = n.kind == Kind.SET
+                    || n.kind == Kind.MAP
+                    || n.type.equals("java.util.PriorityQueue")
+                    || n.type.equals("java.util.concurrent.PriorityBlockingQueue");
+            if (!ordered || isView(n, false) || isUnmodifiable(n.type) || isUnmodifiableWrapper(n.type)) {
+                continue;
+            }
+            boolean affected = false;
+            for (int i = 0; !affected && i < n.items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
+                affected = n.items.get(i) instanceof Ref r && written.contains(live.get(r.id()));
+            }
+            if (!affected) {
+                continue;
+            }
+            int before = applied; // not a restored value
+            try {
+                if (live.get(n.id) instanceof Map<?, ?> map) {
+                    @SuppressWarnings("unchecked")
+                    Map<Object, Object> m = (Map<Object, Object>) map;
+                    List<Object> pairs = new ArrayList<>();
+                    m.forEach((k, v) -> {
+                        pairs.add(k);
+                        pairs.add(v);
+                    });
+                    refill(m, pairs);
+                } else if (live.get(n.id) instanceof Collection<?> collection) {
+                    @SuppressWarnings("unchecked")
+                    Collection<Object> c = (Collection<Object>) collection;
+                    refill(c, new ArrayList<>(c));
+                }
+            } catch (RuntimeException e) {
+                // left as it was
+            }
+            applied = before;
         }
     }
 
@@ -351,7 +411,7 @@ final class StateMerger {
                         objectFor.put(l.id, target);
                         @SuppressWarnings("unchecked")
                         Collection<Object> collection = (Collection<Object>) target;
-                        actions.add(() -> refill(collection, items));
+                        refills.add(() -> refill(collection, items));
                         return KEEP;
                     }
                     case MAP -> {
@@ -359,7 +419,7 @@ final class StateMerger {
                         objectFor.put(l.id, target);
                         @SuppressWarnings("unchecked")
                         Map<Object, Object> map = (Map<Object, Object>) target;
-                        actions.add(() -> refill(map, items));
+                        refills.add(() -> refill(map, items));
                         return KEEP;
                     }
                     case ARRAY -> {
@@ -818,6 +878,7 @@ final class StateMerger {
     private void set(Field field, Object target, Object value) {
         try {
             setNow(field, target, value);
+            written.add(target);
             applied++;
         } catch (Unrestorable ignored) {
             // type changed, or a field that can't be written: keep the current value
