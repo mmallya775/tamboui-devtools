@@ -24,8 +24,9 @@ import java.util.function.Supplier;
  * Keeps application state alive across dev-mode restarts.
  * <p>
  * Most edits (method bodies, render code, layout) are hot-swapped into the running JVM and state is
- * never lost. Structural changes (new fields, new methods, changed records, resources) need a restart
- * of the application; values registered here survive that restart:
+ * never lost. Structural changes (new fields, non-private methods, changed records, resources) need
+ * a restart of the application. The dev session restores the app's objects after a restart by
+ * itself; values registered here are kept whatever the code does at start, and also after a crash:
  *
  * <pre>{@code
  * class AppState implements Serializable { int counter; String filter = ""; }
@@ -39,7 +40,9 @@ import java.util.function.Supplier;
  * Values are stored with Java serialization, matched to the current classes by field name: fields
  * added since the value was saved start at their default value (0 / false / null, as field
  * initializers and constructors do not run), removed fields are ignored. If a value can no longer be
- * read at all (for example a field changed type) the initial value is used instead.
+ * read at all (for example a field changed type) the initial value is used instead. A value that
+ * can't be saved (not serializable) is reported in the session's {@code dev.log}, never on the
+ * terminal, and the next run starts from its initial value.
  */
 public final class DevState {
 
