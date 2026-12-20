@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -16,6 +17,8 @@ import java.nio.file.StandardCopyOption;
  * by others (IDE builds). A poke carries no data, so a stray connection can do no harm.
  */
 final class PokeServer {
+
+    private static final int READ_TIMEOUT_MILLIS = 250;
 
     private PokeServer() {}
 
@@ -31,8 +34,19 @@ final class PokeServer {
                     () -> {
                         while (true) {
                             try (Socket socket = server.accept()) {
-                                socket.getInputStream().read();
-                                onPoke.run();
+                                // The supervisor writes at once; don't let a silent stray connection
+                                // hold up the pokes queued behind it.
+                                socket.setSoTimeout(READ_TIMEOUT_MILLIS);
+                                try {
+                                    socket.getInputStream().read();
+                                } catch (SocketTimeoutException e) {
+                                    continue;
+                                }
+                                try {
+                                    onPoke.run();
+                                } catch (Throwable t) {
+                                    log.info("handling a poke failed: " + t);
+                                }
                                 socket.getOutputStream().write('\n'); // done: lets the poker measure / wait
                             } catch (IOException | RuntimeException e) {
                                 if (server.isClosed()) {
