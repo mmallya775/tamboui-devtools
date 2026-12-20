@@ -14,12 +14,9 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
-import java.util.Set;
 import java.util.concurrent.Semaphore;
-import java.util.stream.Stream;
 
 /**
  * The dev-mode supervisor.
@@ -216,7 +213,7 @@ public final class DevSession {
 
     void onSourcesChanged(List<FileChange> changes) {
         List<Path> saved = new ArrayList<>();
-        Set<String> removed = new LinkedHashSet<>();
+        List<Path> removed = new ArrayList<>();
         boolean anyChange = false;
         for (FileChange change : changes) {
             if (IgnoredFiles.isIgnored(change.relative())) {
@@ -227,7 +224,8 @@ public final class DevSession {
                     continue;
                 }
                 if (change.kind() == FileChange.Kind.REMOVED) {
-                    removed.addAll(deleteClassesOf(change));
+                    log.info("source removed: " + change.unixPath());
+                    removed.add(change.path());
                 } else {
                     saved.add(change.path());
                 }
@@ -251,7 +249,7 @@ public final class DevSession {
         }
     }
 
-    boolean compile(List<Path> saved, Set<String> removed) {
+    boolean compile(List<Path> saved, List<Path> removed) {
         long start = System.nanoTime();
         try {
             IncrementalBuild.Outcome outcome = build.build(saved, removed);
@@ -290,37 +288,6 @@ public final class DevSession {
         } catch (IOException e) {
             log.info("could not sync resource " + change.unixPath() + ": " + e);
         }
-    }
-
-    /**
-     * Deletes Foo.class and Foo$*.class when Foo.java goes away.
-     *
-     * @return internal names of the deleted classes
-     */
-    private Set<String> deleteClassesOf(FileChange change) {
-        Set<String> deleted = new LinkedHashSet<>();
-        String file = change.relative().getFileName().toString();
-        String simpleName = file.substring(0, file.length() - ".java".length());
-        Path parent = change.relative().getParent();
-        Path packageDir = parent == null ? config.classesDir : config.classesDir.resolve(parent);
-        if (!Files.isDirectory(packageDir)) {
-            return deleted;
-        }
-        String prefix = parent == null ? "" : parent.toString().replace('\\', '/') + "/";
-        try (Stream<Path> files = Files.list(packageDir)) {
-            for (Path p : files.toList()) {
-                String name = p.getFileName().toString();
-                if (name.equals(simpleName + ".class")
-                        || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
-                    Files.deleteIfExists(p);
-                    deleted.add(prefix + name.substring(0, name.length() - ".class".length()));
-                }
-            }
-            log.info("source removed: " + change.unixPath());
-        } catch (IOException e) {
-            log.info("could not remove classes of " + change.unixPath() + ": " + e);
-        }
-        return deleted;
     }
 
     private void writeStatus(String state, String summary, String report) {

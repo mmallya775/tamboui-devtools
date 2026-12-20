@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
@@ -113,6 +114,78 @@ class IncrementalCompileTest {
         Files.delete(src.resolve("p/Helper.java"));
         session.onSourcesChanged(List.of(new FileChange(src, Path.of("p/Helper.java"), FileChange.Kind.REMOVED)));
 
+        assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
+    }
+
+    @Test
+    void removedNestedClassIsDeletedAndItsUsersReported() throws Exception {
+        write("p/Model.java", "package p; public class Model { public static class Item { } }");
+        write(
+                "p/View.java",
+                "package p; public class View { public static Object show() { return new Model.Item(); } }");
+        save("p/Model.java", "p/View.java");
+        assertTrue(Files.exists(classes.resolve("p/Model$Item.class")));
+
+        write("p/Model.java", "package p; public class Model { }");
+        save("p/Model.java");
+        assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
+
+        write("p/View.java", "package p; public class View { public static Object show() { return null; } }");
+        save("p/View.java");
+        assertTrue(status().startsWith("OK"), status());
+        assertFalse(Files.exists(classes.resolve("p/Model$Item.class")), "stale nested class left behind");
+    }
+
+    @Test
+    void classRemovedFromAFileIsDeletedFromTheClassesDirectory() throws Exception {
+        write("p/Model.java", "package p; public class Model { } class Extra { }");
+        save("p/Model.java");
+        assertTrue(Files.exists(classes.resolve("p/Extra.class")));
+
+        write("p/Model.java", "package p; public class Model { }");
+        save("p/Model.java");
+        assertTrue(status().startsWith("OK"), status());
+        assertFalse(Files.exists(classes.resolve("p/Extra.class")), "stale class left behind");
+    }
+
+    @Test
+    void deletingAFileRemovesEveryClassItDeclared() throws Exception {
+        write("p/Model.java", "package p; public class Model { } class Extra { static int one() { return 1; } }");
+        write("p/View.java", "package p; public class View { public static int show() { return Extra.one(); } }");
+        save("p/Model.java", "p/View.java");
+
+        Files.delete(src.resolve("p/Model.java"));
+        session.onSourcesChanged(List.of(new FileChange(src, Path.of("p/Model.java"), FileChange.Kind.REMOVED)));
+
+        assertFalse(Files.exists(classes.resolve("p/Extra.class")), "class of the deleted file left behind");
+        assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
+    }
+
+    @Test
+    void classRemovedTogetherWithAStillUsingSaveIsReported() throws Exception {
+        write("p/Model.java", "package p; public class Model { } class Extra { static int one() { return 1; } }");
+        write("p/View.java", "package p; public class View { public static int show() { return Extra.one(); } }");
+        save("p/Model.java", "p/View.java");
+
+        // both saved in one batch: View must not compile against the old Extra.class
+        write("p/Model.java", "package p; public class Model { }");
+        write("p/View.java", "package p; public class View { public static int show() { return Extra.one() + 1; } }");
+        save("p/Model.java", "p/View.java");
+
+        assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
+        assertTrue(Files.exists(classes.resolve("p/Extra.class")), "old Model still needs it until the batch compiles");
+    }
+
+    @Test
+    void narrowedNestedClassAccessReachesItsUsers() throws Exception {
+        write("p/Model.java", "package p; public class Model { public static class Item { } }");
+        write(
+                "p/View.java",
+                "package p; public class View { public static Object show() { return new Model.Item(); } }");
+        save("p/Model.java", "p/View.java");
+
+        write("p/Model.java", "package p; public class Model { private static class Item { } }");
+        save("p/Model.java");
         assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
     }
 
