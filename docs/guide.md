@@ -2,6 +2,9 @@
 
 The [README](../README.md) covers the basics. This guide has the details.
 
+It describes the `develop` branch. Features marked *(unreleased)* aren't in the released 0.1.0
+yet; the [changelog](../CHANGELOG.md) lists them.
+
 - [Installation](#installation)
 - [Daily workflow](#daily-workflow)
 - [One-click start from IntelliJ](#one-click-start-from-intellij)
@@ -11,6 +14,7 @@ The [README](../README.md) covers the basics. This guide has the details.
 - [State across restarts](#state-across-restarts)
 - [Keeping state explicitly: `DevState`](#keeping-state-explicitly-devstate)
 - [Configuration](#configuration)
+- [Main class](#main-class)
 - [Compiler settings](#compiler-settings)
 - [Multi-module projects](#multi-module-projects)
 - [Gradle](#gradle)
@@ -44,6 +48,8 @@ mvn install            # add -DskipTests for a faster build
 </dependency>
 ```
 
+Use the same version for the plugin and the runtime artifact.
+
 ## Daily workflow
 
 1. Open a terminal. In IntelliJ, use the *Terminal* tool window. An IntelliJ *Run* configuration
@@ -54,6 +60,11 @@ mvn install            # add -DskipTests for a faster build
    *Build Project* (Ctrl+F9) works too, since it writes to the same `target/classes`.
 4. Quit the app the normal way (for example `q`) to end the session. If the app crashes, the
    session waits for your next change and then starts it again; press Ctrl+C to stop it instead.
+
+Stopping Maven (or the CLI supervisor) with `kill` stops the app too and restores the terminal. If
+it dies without cleaning up (`kill -9`, an IDE's forced stop), the app notices that its parent
+process is gone and exits as well *(unreleased; with 0.1.0 the app keeps running in the background
+with the terminal in raw mode)*.
 
 While the app runs, all DevTools messages go to `target/tamboui-dev/dev.log`, because the
 terminal belongs to your app. To watch them, run `tail -f target/tamboui-dev/dev.log` in a
@@ -120,8 +131,11 @@ and moves new private methods into a companion class it links to (details in
   body after the swap, even when javac renumbers the lambdas. If you change a method's lambdas so
   much that the agent can't tell which new lambda is the old one, such an object keeps its old
   body until the next restart; lambdas created after the swap are always new.
-- Debugger breakpoints in a method added by a hot swap don't trigger; in stack traces its frames
-  show a class named `…$$TambouiDev…`.
+- Debugger breakpoints in a method added by a hot swap don't trigger. In stack traces its frames
+  show the class and line it was written in *(unreleased; 0.1.0 leaves those frames out, so a
+  trace points at the caller)*.
+- A private method changed between `static` and instance is swapped too *(unreleased)*; other
+  modifier changes restart.
 
 ### Full structural hot swap with the JetBrains Runtime
 
@@ -203,6 +217,8 @@ the clock) differ each run and are not overwritten.
 - Objects are updated in place, so references between them stay valid.
 - Objects the new run doesn't create yet are created without running constructors, like
   deserialization does.
+- Hashed and sorted collections (`HashMap`, `HashSet`, `TreeMap`, `PriorityQueue`, ...) are
+  re-indexed when the fields their elements are hashed or sorted by were restored *(unreleased)*.
 
 **What is not restored.**
 
@@ -214,10 +230,28 @@ the clock) differ each run and are not overwritten.
   per-frame registries, running effects.
 - Apps not using `TuiRunner.run` (such as `InlineTuiRunner`).
 - State after a crash: it is only saved when the agent restarts the app.
+- Objects that can't be recreated faithfully are left as the new code creates them *(unreleased)*:
+  views of collections (`keySet()`, `values()`, `subList()`, `Collections.unmodifiable…` wrappers
+  of another collection) show their restored collection instead of being refilled; a `TreeMap`,
+  `TreeSet` or `PriorityQueue` with its own comparator, and instances of anonymous or local
+  classes (javac numbers them, so after an edit the name may stand for another class), are only
+  updated if the new run already has them.
+- A state that takes longer than 250 ms to capture *(unreleased)*, or has more than 250,000
+  objects. Capturing happens before the first frame and again on the way out, so a huge state
+  (millions of list elements, a big array) would slow every restart. It is then not kept at all,
+  and `dev.log` says "app state not kept across restarts: capturing the state took more than the
+  time budget …". Mark fields holding large data `transient` to leave them out.
 
 Values kept with `DevState` are restored by `DevState` first; the automatic restore then treats
 them as what the code produced. A restore that fails is skipped and logged to `dev.log` (look for
 "state"). To turn it off: `-Dtamboui.restoreState=false`.
+
+The state is saved in `target/tamboui-dev/app-state.bin`, read once by the next run and then
+deleted. Its first bytes are a format version (`TDS2` since the 250 ms limit; 0.1.0 writes
+`TDS1`), and a file of another version is ignored, so after updating DevTools the first
+restart simply starts fresh. Values such as `LocalDate` or `BigDecimal` are stored with Java
+serialization, and reading them back can only create JDK value classes *(unreleased)*: a
+modified file can't make the app create its own or library classes.
 
 ## Keeping state explicitly: `DevState`
 
@@ -244,17 +278,24 @@ AppState state = DevState.retain("app", AppState::new);   // mutate it freely
 - For immutable state (records) that you replace rather than mutate, call
   `DevState.put("app", newState)` after each change.
 - Saved state is deleted when the dev session ends.
+- A value that can't be saved (not serializable, or its `writeObject` throws) is logged to
+  `dev.log` with its key; the other values are still saved *(unreleased; 0.1.0 prints such errors
+  over the app, and an exception from a `writeObject` loses the other values too)*. The next run
+  starts that value from its initial value.
+- Reading the saved file can't create other classes than the map of saved bytes
+  *(unreleased)*; the values themselves are read with your app's classes.
 
 ## Configuration
 
-Everything is optional except the main class. Each setting can go in the plugin's
-`<configuration>`; those with a property can also be passed with `-D` on the command line.
+Everything is optional (the main class too, see [below](#main-class)). Each setting can go in
+the plugin's `<configuration>`; those with a property can also be passed with `-D` on the command
+line. `mvn tamboui-dev:help -Ddetail` lists them all *(unreleased: 0.1.0 has no help goal)*.
 
 | Parameter | Property | Default | Description |
 |---|---|---|---|
-| `mainClass` | `tamboui.mainClass` | `exec.mainClass`, or exec plugin's `mainClass` | Main class of the app |
-| `arguments` | `tamboui.args` (space-separated) | | Program arguments |
-| `jvmArguments` | `tamboui.jvmArgs` (space-separated) | | JVM options for the app |
+| `mainClass` | `tamboui.mainClass` | see [Main class](#main-class) | Main class of the app |
+| `arguments` | `tamboui.args` (one string) | | Program arguments |
+| `jvmArguments` | `tamboui.jvmArgs` (one string) | | JVM options for the app |
 | `environmentVariables` | | | Extra environment variables |
 | `workingDirectory` | `tamboui.workingDirectory` | `${project.basedir}` | Working directory of the app |
 | `hotswap` | `tamboui.hotswap` | `true` | `false` = always restart |
@@ -264,30 +305,74 @@ Everything is optional except the main class. Each setting can go in the plugin'
 | `fastStartup` | `tamboui.fastStartup` | `true` | Add `-XX:TieredStopAtLevel=1 -Xshare:auto` for faster restarts |
 | `release` | `tamboui.release` | from maven-compiler-plugin | `--release` used when recompiling |
 | `compilerArgs` | | | Extra `javac` options, added to those of maven-compiler-plugin |
-| `encoding` | | `project.build.sourceEncoding`, else UTF-8 | Source encoding used when recompiling |
+| `encoding` | | from maven-compiler-plugin, else `project.build.sourceEncoding`, else UTF-8 | Source encoding used when recompiling |
 | `javaExecutable` | `tamboui.java` | Maven's JDK | `java` used to run the app |
 | `sessionDirectory` | `tamboui.sessionDirectory` | `target/tamboui-dev` | Log, saved state, control files |
 | `skip` | `tamboui.skip` | `false` | Skip the goal |
 
 Example: `mvn tamboui-dev:run -Dtamboui.args="--theme dark" -Dtamboui.hotswap=false`
 
+`tamboui.args` and `tamboui.jvmArgs` are added after `arguments` and `jvmArguments`. They are split
+at spaces, and quotes group words like in a shell *(unreleased; 0.1.0 splits at every space)*:
+`-Dtamboui.args="--title 'Hello world'"` passes two arguments. Inside double quotes `\"` is a
+literal quote; other backslashes stay as they are, so Windows paths work unquoted. An unclosed
+quote stops the goal with a message.
+
 Only one dev session can run per project at a time; a second one stops with a message.
+
+## Main class
+
+The first of these that is set wins:
+
+1. the plugin's `mainClass` (or `-Dtamboui.mainClass=…`);
+2. `-Dexec.mainClass=…` on the command line *(unreleased)*;
+3. the `exec.mainClass` property in the pom;
+4. exec-maven-plugin's `mainClass`;
+5. the `mainClass` of maven-jar-plugin's manifest configuration *(unreleased)*.
+
+With none of them set *(unreleased; 0.1.0 stops with an error)*, the goal looks at the compiled
+classes: if exactly one can be started by `java` (a non-private `static void main(String[])` or
+`main()`, or an instance `main` in a class with a no-argument constructor), it is used and logged.
+If there are none or several, the goal stops and lists them.
+
+In a reactor build, only the last module (the app, with `-pl app -am`) runs. An earlier module is
+skipped unless it contains the configured class itself *(unreleased)*.
 
 ## Compiler settings
 
 Saved files are recompiled with the same settings as your normal build. These are taken from
 `maven-compiler-plugin`: `release`, `source`/`target`, `parameters`, `enablePreview`,
-`compilerArgs` and `compilerArgument`, read from its configuration or the `maven.compiler.*`
-properties. With `enablePreview`, the app's JVM also gets `--enable-preview` automatically.
+`compilerArgs`, `compilerArgument` and `encoding`, read from its `default-compile` execution, its
+plugin configuration or the `maven.compiler.*` properties. With `enablePreview`, the app's JVM
+also gets `--enable-preview` automatically.
 
-Not carried over:
+### Annotation processors
 
-- **Annotation processors** (`annotationProcessorPaths`). javac 23+ doesn't run processors
-  implicitly; add `<compilerArgs><arg>-proc:full</arg></compilerArgs>` to the DevTools plugin if
-  your processors are on the classpath. When a compile fails and the classpath has processors
-  that aren't enabled, `dev.log` says so.
-- **Resource filtering** (`<filtering>true</filtering>`) isn't applied to resources copied in dev
-  mode.
+*(Unreleased. With 0.1.0, put the processors on the classpath and add
+`<compilerArgs><arg>-proc:full</arg></compilerArgs>` to the DevTools plugin; generated sources then
+end up in `target/classes`, which turns saves into restarts.)*
+
+Processors such as Lombok or MapStruct run in dev mode like in your build. The goal reads
+maven-compiler-plugin's `annotationProcessorPaths` (resolved with their dependencies, exclusions,
+and versions from `dependencyManagement`), `annotationProcessors`, `proc` and
+`generatedSourcesDirectory`. Generated sources go to `target/generated-sources/annotations`
+unless that is configured otherwise, never into `target/classes`.
+
+- javac 23+ only runs processors it is told about. If yours are plain dependencies, not in
+  `annotationProcessorPaths`, set `<proc>full</proc>` in maven-compiler-plugin (your normal build
+  needs it as well). When a compile fails and the classpath has processors that weren't run,
+  `dev.log` says so once.
+- Processors run in the supervisor's JVM. So that the warnings some of them make the JDK print
+  (Lombok's `sun.misc.Unsafe` notice) appear before the app takes the terminal, the session loads
+  them with a warm-up compile before it starts the app; this waits for at most 5 s, and only when
+  processors are configured.
+
+### Resources
+
+Changed resources are copied into `target/classes` as they are, and the app restarts. Resource
+directories with `<filtering>true</filtering>`, or with a `targetPath`, aren't watched: the goal
+logs a warning naming them, and changes there need a new session *(unreleased; 0.1.0 copies them
+unfiltered, which replaces the filtered file)*.
 
 ## Multi-module projects
 
@@ -297,14 +382,16 @@ Run the goal for your app module:
 mvn tamboui-dev:run -pl app -am
 ```
 
-Modules with `pom` packaging and modules without a main class (your libraries) are skipped.
+Modules with `pom` packaging and your library modules are skipped: only the app module runs (see
+[Main class](#main-class)).
 
-- Sources of the app module, and of every module whose `target/classes` the app runs from
-  (the ones `-am` builds), are watched and recompiled when you save. A change to a library
-  that breaks app code is reported right away.
+- Sources of the app module, and *(unreleased)* of every module whose `target/classes` the app
+  runs from (the ones `-am` builds), are watched and recompiled when you save. A change to a
+  library that breaks app code is reported right away. With 0.1.0, library classes are only
+  swapped when an IDE rebuilds them (IntelliJ's *Build Project*, Ctrl+F9).
 - Without `-am`, other modules come from jars in `~/.m2` and aren't watched.
-- The changed files of all modules are compiled together with the app module's compiler
-  settings.
+- The changed files of all modules are compiled together, with the app module's compiler
+  settings, and each class goes to the `target/classes` of its own module.
 
 ## Gradle
 
@@ -316,17 +403,23 @@ Instead, a small task writes a Java argument file, and you start the session wit
 java @build/tamboui-dev.args  # run in a terminal
 ```
 
-Copy the `tambouiDev` task and the `tambouiDev` configuration from
-[`examples/counter-app/build.gradle.kts`](../examples/counter-app/build.gradle.kts) and set your
-main class. The compiler settings from your Gradle build aren't read; pass them with
-`--release` / `--compiler-arg` in the task.
+Copy the `TambouiDevArgs` task class, its registration and the `tambouiDev` configuration from
+[`examples/counter-app/build.gradle.kts`](../examples/counter-app/build.gradle.kts), set your main
+class, and set the DevTools version (the example uses `0.2.0-SNAPSHOT` from `mavenLocal()`;
+`0.1.0` comes from Maven Central and works with this task too).
+
+The task reads `release`, `encoding`, `compilerArgs` and the annotation processor path from
+`compileJava`, so recompiled classes match your build, and it works with the configuration cache
+*(unreleased; the 0.1.0 example hard-codes `--release 25` and reads none of them)*. Honest caveat:
+this version of the task hasn't been run with a real Gradle yet. An argument file in its format was
+checked to start a session that renders, hot-swaps and quits cleanly; please report problems.
 
 ## Other build tools: the CLI
 
 The supervisor is a plain Java program inside the `tamboui-devtools` jar:
 
 ```bash
-java -cp tamboui-devtools-0.2.0-SNAPSHOT.jar io.github.mmallya775.tamboui.devtools.launcher.DevLauncher \
+java -cp tamboui-devtools-0.1.0.jar io.github.mmallya775.tamboui.devtools.launcher.DevLauncher \
     --main com.example.App \
     --classes target/classes \
     --classpath "target/classes:<dependency jars>" \
@@ -336,7 +429,7 @@ java -cp tamboui-devtools-0.2.0-SNAPSHOT.jar io.github.mmallya775.tamboui.devtoo
 
 Run it without arguments to list every option. For a library module whose sources should be
 compiled on save too, add `--module classes=lib/target/classes,sources=lib/src/main/java` (and put
-its classes directory on `--classpath`).
+its classes directory on `--classpath`) *(unreleased)*.
 
 ## Troubleshooting
 
@@ -344,7 +437,10 @@ its classes directory on `--classpath`).
 |---|---|
 | "No plugin found for prefix 'tamboui-dev'" | The plugin isn't in the `pom.xml` of the directory you ran Maven in. Add it there, or run from the app module (`-pl app -am`). |
 | "Plugin io.github.mmallya775:tamboui-devtools-maven-plugin… could not be resolved" | Check the version: released versions come from Maven Central (is Maven offline, `-o`?); a `-SNAPSHOT` version needs `mvn install` in the DevTools repository first (see [Installation](#installation)). |
-| Nothing happens when I save | Check `target/tamboui-dev/dev.log`. Make sure the file was actually saved (Ctrl+S). |
+| Nothing happens when I save | Check `target/tamboui-dev/dev.log`. Make sure the file was actually saved (Ctrl+S). Files in filtered resource directories aren't watched (the goal warns about them at start). |
+| Every save fails with "cannot find symbol" for getters, builders or mappers | Annotation processors aren't running; see [Annotation processors](#annotation-processors). |
+| State isn't restored after a restart | Search `dev.log` for "state". "app state not kept across restarts" means it was too large to capture in time: mark big fields `transient`. |
+| "No main class configured, and several found" | Set `<mainClass>` in the plugin, or pass `-Dtamboui.mainClass=…`. |
 | "No interactive terminal detected", or a blank screen | Start it from a terminal, not an IDE Run configuration. |
 | "Another TamboUI dev session is already running" | Quit the other session, which may be in another terminal tab. |
 | A change shows up only after a restart | Expected for structural changes; see the table above. Code already running in a loop picks up the change only when the method is called again. |
@@ -374,6 +470,7 @@ its classes directory on `--classpath`).
                 • refused (structural change) or resource changed →
                     restart marker, TuiRunner.quit(), save the app's objects, exit →
                     supervisor relaunches; the new run gets them back before its first frame
+                • exits if the supervisor process goes away
 ```
 
 The app gets the real terminal because its process inherits the supervisor's stdin, stdout and
