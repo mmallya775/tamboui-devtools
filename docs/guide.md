@@ -32,6 +32,24 @@ git switch develop
 mvn install            # add -DskipTests for a faster build
 ```
 
+### Supported versions
+
+| | Supported | Tested |
+|---|---|---|
+| JDK | 25 or newer (the agent uses `java.lang.classfile`) | 25, 27, JetBrains Runtime 25 |
+| TamboUI | 0.2.0 or newer | 0.2.0 to 0.7.0, and 0.8.0-SNAPSHOT |
+
+DevTools is built against TamboUI 0.7.0 and runs with your project's own TamboUI version. If a
+TamboUI release changes something DevTools relies on, only that feature stops (the badge, the
+repaint after a hot swap, leaving the error screen) and `dev.log` says so; the app keeps running.
+
+On JDK 26 and newer, the supervisor starts the app with
+`--enable-final-field-mutation=ALL-UNNAMED`, because the automatic state restore writes `final`
+fields and the JVM would otherwise print a warning onto your app's screen. If you set
+`--illegal-final-field-mutation` or `--enable-final-field-mutation` yourself (`jvmArgs`), your
+setting is used; where final fields may not be written, their values are not restored and
+`dev.log` says so once.
+
 `DevState` additionally needs the runtime artifact. It has no dependencies of its own, and
 `optional` keeps it out of projects that depend on yours:
 
