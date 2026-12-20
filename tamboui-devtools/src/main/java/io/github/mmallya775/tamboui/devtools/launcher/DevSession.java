@@ -8,6 +8,8 @@ import io.github.mmallya775.tamboui.devtools.watch.IgnoredFiles;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -188,8 +190,26 @@ public final class DevSession {
                     .append(System.lineSeparator());
         }
         Path file = config.sessionDir.resolve("jvm.args");
-        Files.writeString(file, out);
+        Files.writeString(file, out, argFileCharset(out, System.getProperty("sun.jnu.encoding")));
         return file;
+    }
+
+    /**
+     * The java launcher passes the bytes of an argument file on as they are, and the JVM decodes
+     * them like the rest of its command line: in the platform's encoding for that (the ANSI code
+     * page on Windows), not in UTF-8. Content that encoding can't hold stays UTF-8, which is right
+     * on Linux and macOS and no worse elsewhere.
+     */
+    static Charset argFileCharset(CharSequence content, String commandLineEncoding) {
+        try {
+            Charset charset = Charset.forName(commandLineEncoding);
+            if (charset.newEncoder().canEncode(content)) {
+                return charset;
+            }
+        } catch (RuntimeException e) {
+            // unknown or missing: UTF-8
+        }
+        return StandardCharsets.UTF_8;
     }
 
     private void prepareSessionDir() throws IOException {
