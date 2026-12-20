@@ -1,0 +1,101 @@
+# Changelog
+
+Notable changes to TamboUI DevTools. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#installation) to try it.
+
+### Added
+
+- **Multi-module compile on save.** With `mvn tamboui-dev:run -pl app -am`, sources of the
+  library modules the app runs from are watched and compiled on save too, together with the app
+  module; a library change that breaks app code is reported right away. The CLI takes the same
+  through `--module`.
+- **Annotation processors** (Lombok, MapStruct, ...) run when the session recompiles: the goal
+  resolves maven-compiler-plugin's `annotationProcessorPaths` (with transitive dependencies,
+  exclusions and versions from `dependencyManagement`) and passes `proc` and
+  `annotationProcessors` on. Generated sources go to the build's `generated-sources/annotations`.
+  The session loads the processors before the app starts, so JDK warnings they trigger don't land
+  on the app's screen. When a compile fails and processors on the classpath weren't run,
+  `dev.log` says so.
+- **Main class detection.** Without a configured main class, the goal uses the only launchable
+  class in the compiled classes (a static or JDK 25 instance `main`). `-Dexec.mainClass` on the
+  command line and maven-jar-plugin's manifest `mainClass` are honoured too.
+- `mvn tamboui-dev:help -Ddetail` lists the goal's parameters and properties.
+- The source encoding is also taken from maven-compiler-plugin's `encoding` or
+  `maven.compiler.encoding`.
+- The app stops when its supervisor is killed (`kill -9`, an IDE's forced stop), instead of
+  running on in the background with the terminal in raw mode.
+- Stack traces show the frames of methods added by a hot swap, so TamboUI's error screen points at
+  the right line.
+- A private helper changed between `static` and instance (an IDE's "make static") is hot-swapped
+  instead of restarting.
+- The Gradle example's `tambouiDev` task reads release, encoding, compiler arguments and
+  annotation processors from `compileJava`, and works with the configuration cache. It hasn't been
+  run with a real Gradle yet; an argument file in its format was checked to start a working session.
+- A stylesheet example (`examples/css-app`), and a short README in every example.
+
+### Changed
+
+- `tamboui.args` and `tamboui.jvmArgs` are split like a shell command line: quotes group words
+  (`-Dtamboui.args="--title 'Hello world'"`). An unclosed quote fails the goal.
+- Resource directories that the build filters, or copies to a `targetPath`, are no longer watched
+  (a warning says so). Copying them raw put unfiltered files such as `${project.version}` into
+  `target/classes`.
+- In a reactor build, only the last module runs, unless an earlier one holds the configured main
+  class. An `exec.mainClass` inherited from a parent made every module try to run it.
+- Capturing the app's state for a restart gives up after 250 ms and logs which state wasn't kept,
+  so a huge state no longer slows every restart. The saved-state file format is now version
+  `TDS2`; older files are ignored.
+- Restoring large states is faster (100k objects: ~230 ms → ~130 ms).
+
+### Fixed
+
+- Source roots added during the build (build-helper's `add-source`) weren't watched.
+- Classes a source no longer declares (a deleted nested class) stayed in `target/classes`, so code
+  using them still compiled in dev mode.
+- A directory deleted and recreated (a branch switch) was only noticed by the 2 s fallback scan.
+  A directory that couldn't be read during a scan made its files look deleted. Symbolic links in
+  source trees are followed.
+- Watcher failures were printed onto the app's screen; they go to `dev.log` now.
+- A class first loaded right after a hot swap could fail with `NoSuchMethodError`, or crash the app
+  when it couldn't be linked; such cases now restart.
+- A stray connection to the agent's poke port, or a failed poke, made later reloads fall back to
+  slower file watching.
+- State restore: deep object graphs (about 10,000 levels) overflowed the stack; collection views
+  (`keySet()`, `values()`, `subList()`, unmodifiable wrappers) were broken or detached; hashed and
+  sorted collections weren't re-indexed when their elements' fields were restored; sorted
+  collections with their own comparator came back in natural order, and anonymous or local classes
+  could come back as another class (both are now left as the new code creates them); one run
+  skipped by the capture limit shifted the saved state of the others.
+- `DevState` save failures printed over the app and dropped every other value; each value is now
+  saved on its own and failures go to `dev.log`.
+
+### Security
+
+- The saved app state and the `DevState` file are read with deserialization filters: only JDK
+  value classes (and, for `DevState`, its own map of bytes) can be created while reading them.
+
+## [0.1.0] - 2026-12-20
+
+First release, on Maven Central as `io.github.mmallya775:tamboui-devtools-maven-plugin` and
+`io.github.mmallya775:tamboui-devtools`.
+
+- `mvn tamboui-dev:run`: compiles saved files with maven-compiler-plugin's settings (and the files
+  depending on changed APIs or constants), publishes them only when the whole batch compiles, and
+  runs the app in a child JVM that inherits the terminal.
+- Hot swap of method bodies, plus added or removed lambdas, private methods and compile-time
+  constants (enhanced hot swap through a companion class). Full structural hot swap on the
+  JetBrains Runtime.
+- Automatic restart for everything else, with the app's objects restored before the first frame
+  (three-way merge, so edits in the code win), and `DevState` for values kept explicitly.
+- Status badge for reloads and compile errors; the app keeps running on a compile error and
+  leaves TamboUI's error screen once the fix is swapped in.
+- Multi-module projects (`-pl app -am`: the app module's sources are compiled on save), one session
+  per project, `DevLauncher` CLI and a Gradle argument-file task for other build tools.
+
+[Unreleased]: https://github.com/mmallya775/tamboui-devtools/compare/v0.1.0...develop
+[0.1.0]: https://github.com/mmallya775/tamboui-devtools/releases/tag/v0.1.0

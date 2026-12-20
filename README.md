@@ -56,9 +56,11 @@ the guide.
   [stateful-app](examples/stateful-app) and [toolkit-app](examples/toolkit-app) show scroll
   positions, selections, focus and typed text surviving reloads; [css-app](examples/css-app) a
   stylesheet edit. Each has a short README of what to try.
+- [CHANGELOG.md](CHANGELOG.md): what each release changed, and what's on `develop` but not
+  released yet.
 - [CLAUDE.md](CLAUDE.md): architecture and guidelines for contributors (people and AI assistants).
 
-Requires JDK 25 and TamboUI 0.7.0 or newer.
+Requires JDK 25 or newer and TamboUI 0.2.0 or newer (see [supported versions](docs/guide.md#supported-versions)).
 
 ## Why this exists
 

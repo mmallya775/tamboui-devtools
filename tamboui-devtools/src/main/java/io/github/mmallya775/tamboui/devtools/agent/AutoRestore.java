@@ -20,8 +20,9 @@ import java.util.List;
  * first frame. The handler and renderer are the roots of the app's state: lambdas and method
  * references hold the objects they use (the controller, the state object, the Toolkit app...).
  * Everything reachable from them is captured right then, as the code created it (the <i>base</i>).
- * When the agent restarts the app, a shutdown hook captures the same roots again (the
- * <i>final</i> state) and writes both to the session directory. The next run merges them into its
+ * When the agent restarts the app, the same roots are captured again (the <i>last</i> state) as the
+ * run loop returns ({@link #runEnded}), before the app or its framework tidies up (the Toolkit clears
+ * its runner field then), or by a shutdown hook for runs still going. Both go to the session directory. The next run merges them into its
  * fresh objects with {@link StateMerger}, before anything is drawn.
  * <p>
  * Every failure only means "no restore": it is logged to {@code dev.log}, never shown.
@@ -50,7 +51,21 @@ public final class AutoRestore {
     private static List<Saved> previous;
 
     /** A run call; {@code base} is null when its state could not be captured (then it is not kept). */
-    private record Entry(List<Object> roots, StateSnapshot base) {}
+    private static final class Entry {
+        final Object runner;
+        final List<Object> roots;
+        final StateSnapshot base;
+        /** Set once the run loop has returned during a restart; {@link #last} is then final. */
+        boolean ended;
+
+        StateSnapshot last;
+
+        Entry(Object runner, List<Object> roots, StateSnapshot base) {
+            this.runner = runner;
+            this.roots = roots;
+            this.base = base;
+        }
+    }
 
     /** What is saved per run call; {@code last} is null when its state was not kept. */
     record Saved(StateSnapshot base, StateSnapshot last) {}
@@ -91,11 +106,11 @@ public final class AutoRestore {
                     now = StateCapture.capture(roots, captureBudgetNanos);
                 } catch (IllegalStateException e) {
                     // Keep the run calls aligned with the next run's, but never capture this one again.
-                    ENTRIES.add(new Entry(roots, null));
+                    ENTRIES.add(new Entry(runner, roots, null));
                     log.info(tooLarge(e));
                     return;
                 }
-                ENTRIES.add(new Entry(roots, now.snapshot));
+                ENTRIES.add(new Entry(runner, roots, now.snapshot));
                 List<Saved> saved = previous();
                 if (index >= saved.size() || saved.get(index).last() == null) {
                     return;
@@ -150,6 +165,44 @@ public final class AutoRestore {
         return previous;
     }
 
+    /**
+     * Called by the instrumented {@code TuiRunner.run} when it returns. During a restart this is the
+     * moment the app's state is final: after it the app's own code may clear fields while closing down
+     * (the Toolkit's {@code ToolkitApp} sets its runner to null), and restoring that would break the
+     * next run.
+     *
+     * @param runner the runner whose run loop ended
+     */
+    public static void runEnded(Object runner) {
+        if (!enabled || !Files.exists(session.resolve(SessionLayout.RESTART_MARKER))) {
+            return;
+        }
+        synchronized (AutoRestore.class) {
+            for (int i = ENTRIES.size() - 1; i >= 0; i--) {
+                Entry e = ENTRIES.get(i);
+                if (e.runner == runner && !e.ended) {
+                    e.ended = true;
+                    e.last = captureLast(e);
+                    return;
+                }
+            }
+        }
+    }
+
+    private static StateSnapshot captureLast(Entry e) {
+        if (e.base == null) {
+            return null;
+        }
+        try {
+            return StateCapture.capture(e.roots, captureBudgetNanos).snapshot;
+        } catch (IllegalStateException tooLarge) {
+            log.info(tooLarge(tooLarge));
+        } catch (Throwable t) {
+            log.info("app state not captured: " + t);
+        }
+        return null;
+    }
+
     /** Shutdown hook: saves the state if the agent is restarting the app (not when the user quits). */
     static void saveIfRestarting() {
         if (!enabled || !Files.exists(session.resolve(SessionLayout.RESTART_MARKER))) {
@@ -163,15 +216,7 @@ public final class AutoRestore {
                 long start = System.nanoTime();
                 List<Saved> saved = new ArrayList<>();
                 for (Entry e : ENTRIES) {
-                    StateSnapshot last = null;
-                    if (e.base() != null) {
-                        try {
-                            last = StateCapture.capture(e.roots(), captureBudgetNanos).snapshot;
-                        } catch (IllegalStateException tooLarge) {
-                            log.info(tooLarge(tooLarge));
-                        }
-                    }
-                    saved.add(new Saved(e.base(), last));
+                    saved.add(new Saved(e.base, e.ended ? e.last : captureLast(e)));
                 }
                 write(session.resolve(SessionLayout.APP_STATE_FILE), saved);
                 log.info("saved app state for the restart (" + (System.nanoTime() - start) / 1_000_000 + " ms)");

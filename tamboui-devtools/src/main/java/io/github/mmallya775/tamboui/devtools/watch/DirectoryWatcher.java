@@ -41,7 +41,7 @@ public final class DirectoryWatcher implements AutoCloseable {
     private final List<Path> roots;
     private final Duration debounce;
     private final Consumer<List<FileChange>> listener;
-    private final Consumer<RuntimeException> onError;
+    private final Consumer<Throwable> onError;
     private final WatchService watchService;
     private final Map<Path, WatchKey> registered = new HashMap<>();
     private final Thread thread;
@@ -66,8 +66,9 @@ public final class DirectoryWatcher implements AutoCloseable {
      * @param roots    directories to watch (they may not exist yet)
      * @param debounce quiet time required after the last event before reporting
      * @param listener receives each non-empty batch of changes, on the watcher thread
-     * @param onError  told when the listener throws; the watcher carries on. Never print from
-     *                 here while an app owns the terminal.
+     * @param onError  told when the listener throws, also an {@link Error} (a linkage error from an
+     *                 annotation processor, say); the watcher carries on. Never print from here
+     *                 while an app owns the terminal.
      * @throws IOException if the watch service cannot be created
      */
     public DirectoryWatcher(
@@ -75,7 +76,7 @@ public final class DirectoryWatcher implements AutoCloseable {
             List<Path> roots,
             Duration debounce,
             Consumer<List<FileChange>> listener,
-            Consumer<RuntimeException> onError)
+            Consumer<Throwable> onError)
             throws IOException {
         this.onError = onError;
         this.roots = roots.stream().map(p -> p.toAbsolutePath().normalize()).toList();
@@ -135,8 +136,14 @@ public final class DirectoryWatcher implements AutoCloseable {
                     registerAll();
                     try {
                         scanNow();
-                    } catch (RuntimeException e) {
-                        onError.accept(e);
+                    } catch (RuntimeException | Error e) {
+                        // An uncaught throwable would end this thread, so that no change is ever
+                        // reported again, and print its stack trace onto the app's screen.
+                        try {
+                            onError.accept(e);
+                        } catch (RuntimeException | Error ignored) {
+                            // nothing more to do
+                        }
                     }
                 }
             }

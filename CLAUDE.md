@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 Guidance for anyone changing this repository, whether a person or an AI coding assistant. For
-using DevTools, see [README.md](README.md) and [docs/guide.md](docs/guide.md).
+using DevTools, see [README.md](README.md) and [docs/guide.md](docs/guide.md); for what changed,
+[CHANGELOG.md](CHANGELOG.md); for publishing, [RELEASING.md](RELEASING.md).
 
 ## What this is
 
@@ -14,18 +15,30 @@ directory (`target/tamboui-dev`).
 ## Build and test
 
 ```bash
-mvn install                         # build, run all tests, install to ~/.m2 (under 10 s)
+mvn install                         # build, all tests and the plugin's invoker ITs, install to ~/.m2 (~20 s)
+mvn install -Dinvoker.skip          #   the same without the invoker ITs
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
+mvn verify -pl tamboui-devtools-maven-plugin -Dinvoker.test=multi-module   # one invoker IT
 python3 tools/run_tty_tests.py      # all real-terminal tests (needs: pip install pyte, mvn install)
+python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state
 python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-app (resource edits)
 python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
+python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
-- `*IT.java` tests start real JVMs with the agent attached. Surefire runs them together with the
-  unit tests (see the parent pom).
+- `*IT.java` tests start real JVMs with the agent attached (`SupervisorProcessIT` the CLI
+  supervisor as a real process). Surefire runs them together with the unit tests (see the parent
+  pom).
+- The plugin's invoker ITs (`tamboui-devtools-maven-plugin/src/it/*`, run by maven-invoker-plugin
+  in `verify`) run real Maven builds of small apps through `tamboui-dev:run`; each app quits by
+  itself and `verify.groovy` checks the build log and what the app wrote. Cover Maven behaviour
+  (configuration, classpath, main class, reactor builds, annotation processors) there. Logs are in
+  `tamboui-devtools-maven-plugin/target/it/<name>/build.log`.
+- The build runs `dependency:analyze` with `failOnWarning`: declare every dependency the code uses
+  directly, and nothing else.
 - Test classes run in parallel, and so do the methods of the IT classes marked
   `@Execution(CONCURRENT)` (`src/test/resources/junit-platform.properties`). Give every test its
   own `@TempDir`; a test that changes JVM-wide state (system properties, `DevState`) must declare
@@ -47,33 +60,53 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
     DevState.java                     public API: state kept across restarts
     internal/SessionLayout.java       file names/keys shared by supervisor and agent (the "protocol")
     internal/DevLog.java              session log (file, plus console only while the app isn't running)
-    watch/                            DirectoryWatcher, DirectorySnapshot (CRC diff), IgnoredFiles
+    watch/                            DirectoryWatcher (watch service + fallback scan), FileChange,
+                                      DirectorySnapshot (CRC diff), IgnoredFiles (editor noise)
     agent/                            runs INSIDE the app JVM
-      DevAgent.java                   premain; class changes → swap / restart decision
+      DevAgent.java                   premain; class changes → swap / restart decision; exits when
+                                      the supervisor process goes away
+      AgentConfig.java                what the supervisor wrote into session.properties
+      AgentLogger.java                logging seam (dev.log)
+      PokeServer.java                 loopback socket: "rescan now" from the supervisor
       HotSwapper.java                 Instrumentation.redefineClasses
       StructuralSwap.java             records loaded class bytes; prepares enhanced swaps (below)
       SwapPlanner.java                class-file diff/rewrite: companion class, lambda pairing
       HotSwapLinker.java              invokedynamic bootstraps for moved methods (public)
       CompanionAccess.java            what code moved to a companion may still access
-      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>,
-                                      and AutoRestore.runStarting(...) at the start of TuiRunner.run
+      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>
+                                      (and a modifiable post-render processor list), and
+                                      AutoRestore.runStarting/runEnded around TuiRunner.run
       AutoRestore.java                state across restarts without app code (public: instrumented code)
       StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
       StateSnapshot.java              class-independent graph copy + binary form
       StateMerger.java                three-way restore (base / last / current) into live objects
       RunnerRegistry.java             weak refs to live TuiRunners (public: called from instrumented code)
       TamboUiBridge.java              repaint / quit / leave error screen (links against TamboUI)
+      UiHooks.java                    in-app feedback seam; NONE until a TuiRunner exists
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
     launcher/                         the supervisor
       DevSession.java                 session loop: launch, watch, compile, relaunch
+      AgentPoke.java                  client side of the PokeServer
       IncrementalBuild.java           staging, API-change detection, dependents, pending failures,
                                       stale classes, routing classes to their module
       ClassApi.java                   class fingerprint / references (class-file API)
-      SourceCompiler.java             javax.tools wrapper
+      SourceCompiler.java             javax.tools wrapper; which source produced which class;
+                                      processors on the classpath that javac won't run
       SessionLock.java                one session per session directory
-      JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition
+      JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition;
+                                      JDK 26+ → --enable-final-field-mutation
       DevConfig.java, DevLauncher.java, AgentJarLocator.java
-tamboui-devtools-maven-plugin/        RunMojo (goal tamboui-dev:run), CompilerSettings
+tamboui-devtools-maven-plugin/        Maven plugin, goal prefix tamboui-dev (plus generated help goal)
+  io/github/mmallya775/tamboui/devtools/maven/
+    RunMojo.java                      tamboui-dev:run: builds a DevConfig from the project; reactor
+                                      modules, annotationProcessorPaths resolution; its parameter
+                                      javadoc is what `mvn tamboui-dev:help -Ddetail` shows
+    CompilerSettings.java             maven-compiler-plugin settings → javac options
+    MainClasses.java                  configured main class, or detection in the compiled classes
+    Arguments.java                    splits tamboui.args / tamboui.jvmArgs respecting quotes
+    ResourceRoots.java                resource dirs safe to copy raw (not filtered, no targetPath)
+  src/it/                             invoker ITs: run-app, multi-module, annotation-processor,
+                                      autodetect-main, ambiguous-main
 examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
 examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
 examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
@@ -84,19 +117,28 @@ tools/tty_smoke_test.py               pseudo-terminal end-to-end test
 tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
+tools/compat_matrix.py                tests against other TamboUI versions
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
 
 ## How a change flows
 
-1. The supervisor's `DirectoryWatcher` notices a saved file and calls
-   `DevSession.onSourcesChanged`.
-2. `IncrementalBuild` compiles the file, plus any that failed earlier, into `session/staging`.
+1. The supervisor's `DirectoryWatcher` notices a saved file (watch service, plus a full rescan
+   every 2 s as a fallback) and calls `DevSession.onSourcesChanged`. It watches the source and
+   resource roots of the app module and of every extra module (`DevConfig.Module`: other reactor
+   modules, `--module`).
+2. `IncrementalBuild` compiles the file, plus any that failed earlier, into `session/staging`, in
+   one javac run for all modules.
    - If the public API or a constant value of a compiled class changed, the files that depend on
      it are compiled in the same batch. Dependents are found through constant-pool references,
      plus a name match in the source text, because inlined constants leave no reference behind.
-   - Only if the whole batch compiles are the classes *moved* into the classes directory.
+   - Classes a compiled source used to produce but no longer does (a deleted nested class) are
+     *stale*: treated like removed classes, hidden from javac, their users recompiled.
+   - Only if the whole batch compiles are the classes *moved* into the classes directory of the
+     module their source belongs to, and stale classes deleted.
+   - Changed resources are copied by `DevSession`, as they are (filtered directories aren't
+     watched).
 3. The supervisor writes `compile.status` (`OK` or `ERROR` + summary) for the badge.
 4. The supervisor pokes the agent (`AgentPoke` → `PokeServer`, loopback socket, port in
    `agent.port`). The agent rescans at once and calls `HotSwapper`. Its own file watcher
@@ -111,19 +153,42 @@ docs/guide.md                         user guide
    - exit code 0 → end the session;
    - anything else → wait for the next good change, then relaunch.
 
+At session start, before the first launch, the supervisor starts a warm-up compile so javac is
+loaded when the first save comes. When compiles run annotation processors, it waits for it (at
+most 5 s): processors load into the supervisor's JVM, and JDK warnings they trigger must be
+printed before the app owns the terminal. The agent, for its part, exits when the supervisor
+process goes away (`ProcessHandle.parent().onExit()`), so a killed supervisor never leaves the
+app holding the terminal.
+
 ## Automatic state restore
 
 `TuiRunner.run(handler, renderer)` calls `AutoRestore.runStarting` before the first frame. The
 handler and renderer are the roots: lambdas keep what they use in `arg$N` fields. The graph is
-captured there (the *base*: what the code created) and again by a shutdown hook on a restart (the
-*last* state); both go into `app-state.bin`. The next run captures its own fresh graph and
+captured there (the *base*: what the code created) and again on a restart (the *last* state) when
+`run` returns, before the app's own cleanup (the Toolkit clears its runner field then), or by a
+shutdown hook for runs still going; both go into `app-state.bin`. The next run captures its own fresh graph and
 `StateMerger` writes a *last* value only where *current* still equals *base*, so the developer's
 edits win over old runtime values. All writes are planned first and applied at the end.
 
 - When something is restored that shouldn't be (a cache, a clock value, a per-frame registry of a
   library), add its class to `StateCapture`'s exclusion list. Apps opt fields out with `transient`.
-- The roots and the run index are matched by position; classes and fields by name.
-- Keep it fast: capture ~1 ms and restore ~5-25 ms for typical apps (logged in `dev.log`).
+- The roots and the run index are matched by position; classes and fields by name. A run whose
+  state couldn't be captured keeps its position with a placeholder.
+- Objects that wouldn't come back the same are never recreated, only updated when the new run
+  has them: views of JDK collections (they show their restored backing collection), sorted
+  collections with their own comparator, instances of anonymous and local classes (javac numbers
+  them). Hashed and sorted collections are re-filled after field writes that may change their
+  elements' hash or order.
+- Planning recurses over the graph on a thread with a large stack (deep linked structures); the
+  writes run on the app's thread.
+- Keep it fast: capture ~1 ms and restore ~5-25 ms for typical apps (logged in `dev.log`). A
+  capture gives up after 250 ms (`AutoRestore.DEFAULT_BUDGET_NANOS`) or 250,000 objects and logs
+  that the state wasn't kept.
+- `app-state.bin` starts with a format version (`AutoRestore.MAGIC`, now `TDS2`); files of another
+  version are ignored. Change the magic whenever the binary format changes.
+- Saved bytes are untrusted input. Java-serialized values in `app-state.bin` are read with a
+  filter that allows only `StateCapture.isValueClass`, and the `DevState` file with one that
+  allows only its map of byte arrays. Never add an unfiltered `ObjectInputStream`.
 
 ## Rules that keep it working
 
@@ -138,9 +203,14 @@ edits win over old runtime values. All writes are planned first and applied at t
 - **TamboUI internals are used by name.** These are reflection on the `TuiRunner` fields
   `inErrorState`, `lastError` and `postRenderProcessors`, the constructor and `run` transforms,
   and the TamboUI class names in `StateCapture`'s exclusion list. Every use
-  must fail softly (catch, log, carry on without that feature). After bumping
-  `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform) and the smoke
-  test.
+  must fail softly (catch, log, carry on without that feature). The same goes for TamboUI's public
+  API in `TamboUiBridge` and `StatusOverlay`: an app may use another TamboUI version than the one
+  DevTools is built against, so catch `LinkageError` (`LinkageProblems` logs it once). After
+  bumping `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform), the
+  smoke test and `tools/compat_matrix.py`.
+- **Writing `final` fields by reflection** (state restore) goes through `FinalFields`: from JDK 26
+  on the JVM prints a warning onto the app's terminal unless the supervisor enabled it
+  (`JavaRuntime.finalFieldOptions`), and later JDKs deny it.
 - **The session directory is the only channel between the processes.** Add new file names or
   `session.properties` keys to `SessionLayout`; don't hard-code them.
 - **The classes directory must never be half-updated.** Compiler output goes through staging and
@@ -152,9 +222,10 @@ edits win over old runtime values. All writes are planned first and applied at t
   a restart costs state, a wrong swap costs trust.
 - **Keep reloads fast.** Hot swap takes ~0.1 s and a restart ~0.5 s from save to screen. Measure
   before and after anything on that path with `tools/bench_reload.py`, on an otherwise idle
-  machine (other builds running at the same time easily double the numbers). Don't leave threads blocked in native I/O at exit: on
-  JDK 25 that alone adds ~300 ms to every restart, which is why the agent closes its watch
-  service and socket in a shutdown hook.
+  machine (other builds running at the same time easily double the numbers). Keep work out of
+  `premain` (the parent-process watch runs on its own thread for that reason). Don't leave threads
+  blocked in native I/O at exit: on JDK 25 that alone adds ~300 ms to every restart, which is why
+  the agent closes its watch service and socket in a shutdown hook.
 - `DevState` must stay a no-op outside dev mode (no session property → return
   `initial.get()`), because users keep it in production code.
 
@@ -197,10 +268,12 @@ An option normally passes through every layer, in this order:
 
 1. `DevConfig`: field plus builder method.
 2. `DevLauncher`: CLI flag and `usage()` text, plus a case in `DevLauncherTest`.
-3. `RunMojo`: `@Parameter` with a `tamboui.*` property, passed into the builder.
+3. `RunMojo`: `@Parameter` with a `tamboui.*` property, passed into the builder. Its javadoc is
+   the user-facing help (`mvn tamboui-dev:help -Ddetail`); cover Maven-side behaviour with an
+   invoker IT in `src/it`.
 4. If the agent needs it: a key in `SessionLayout`, written in `DevSession.prepareSessionDir`, read
    in `AgentConfig`.
-5. `docs/guide.md`: the configuration table.
+5. `docs/guide.md`: the configuration table; `CHANGELOG.md`: a line under *Unreleased*.
 
 ## Conventions
 
@@ -219,8 +292,12 @@ Contributions are accepted under the project's [MIT license](LICENSE).
 
 ## Known limitations (ideas for contributions)
 
-- Annotation processors and resource filtering aren't applied in dev mode.
-- Gradle has no plugin, only the argument-file task in the example.
+- Filtered resources (and those with a `targetPath`) aren't watched; applying Maven's filtering
+  in the session would fix that.
+- Gradle has no plugin, only the argument-file task in the example, and its current version hasn't
+  been run with a real Gradle (only an argument file in its format was tested).
+- Annotation processors in dev mode are only tested with Lombok (the `annotation-processor`
+  invoker IT).
 - Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
   terminal may not be restored if the supervisor is killed.
 - Enhanced hot swap doesn't cover added fields, non-private methods, or new nested/anonymous
