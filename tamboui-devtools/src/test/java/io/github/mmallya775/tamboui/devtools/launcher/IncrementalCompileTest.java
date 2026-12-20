@@ -189,6 +189,35 @@ class IncrementalCompileTest {
         assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
     }
 
+    @Test
+    void unreadableClassFileInTheClassesDirectoryDoesNotBreakCompiling() throws Exception {
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"old\"; }");
+        write("p/View.java", "package p; public class View { public static String title() { return Theme.TITLE; } }");
+        save("p/Theme.java", "p/View.java");
+        // Half written by an IDE build, or not a class file at all.
+        Files.write(classes.resolve("p/Broken.class"), new byte[0]);
+
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"new\"; }");
+        save("p/Theme.java");
+
+        assertTrue(status().startsWith("OK"), status());
+        assertEquals("new", call("p.View", "title"));
+    }
+
+    @Test
+    void unreadablePublishedVersionOfASavedClassCountsAsChanged() throws Exception {
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"old\"; }");
+        write("p/View.java", "package p; public class View { public static String title() { return Theme.TITLE; } }");
+        save("p/Theme.java", "p/View.java");
+        Files.write(classes.resolve("p/Theme.class"), new byte[] {(byte) 0xCA, (byte) 0xFE});
+
+        write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"new\"; }");
+        save("p/Theme.java");
+
+        assertTrue(status().startsWith("OK"), status());
+        assertEquals("new", call("p.View", "title"), "View was not recompiled");
+    }
+
     private void write(String rel, String content) throws Exception {
         Path file = src.resolve(rel);
         Files.createDirectories(file.getParent());

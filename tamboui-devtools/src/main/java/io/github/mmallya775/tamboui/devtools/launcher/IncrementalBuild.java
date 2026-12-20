@@ -304,12 +304,20 @@ final class IncrementalBuild {
             if (!Files.exists(published)) {
                 continue; // a new class: nothing was compiled against it yet
             }
-            if (!ClassApi.fingerprint(Files.readAllBytes(staged))
-                    .equals(ClassApi.fingerprint(Files.readAllBytes(published)))) {
+            if (!ClassApi.fingerprint(Files.readAllBytes(staged)).equals(fingerprint(published))) {
                 changed.add(internalName(rel));
             }
         }
         return changed;
+    }
+
+    /** The published class's fingerprint, or null if it isn't a readable class file (then it changed). */
+    private static String fingerprint(Path published) throws IOException {
+        try {
+            return ClassApi.fingerprint(Files.readAllBytes(published));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -326,9 +334,14 @@ final class IncrementalBuild {
                     continue;
                 }
                 byte[] bytes = Files.readAllBytes(classFile);
-                Set<String> refs = ClassApi.referencedClasses(bytes);
-                if (classes.stream().anyMatch(refs::contains)) {
-                    sourceOf(self, bytes).ifPresent(result::add);
+                try {
+                    Set<String> refs = ClassApi.referencedClasses(bytes);
+                    if (classes.stream().anyMatch(refs::contains)) {
+                        sourceOf(self, bytes).ifPresent(result::add);
+                    }
+                } catch (IllegalArgumentException e) {
+                    // Not a readable class file (half written by an IDE build): nothing depends on
+                    // it. Its source, if any, is still found by name below.
                 }
             }
         }
