@@ -25,11 +25,11 @@ class SourceCompilerTest {
         SourceCompiler compiler = new SourceCompiler(DevConfig.builder()
                 .mainClass("p.B").classesDir(classes).sourceDirs(List.of(src)).release("25").build());
 
-        SourceCompiler.Result first = compiler.compile(List.of(a, b));
+        SourceCompiler.Result first = compiler.compile(List.of(a, b), classes);
         assertTrue(first.success(), first.report());
 
         Files.writeString(b, "package p; public class B { int y() { return A.x() + 1; } }");
-        SourceCompiler.Result second = compiler.compile(List.of(b));
+        SourceCompiler.Result second = compiler.compile(List.of(b), classes);
         assertTrue(second.success(), second.report());
         assertTrue(Files.exists(classes.resolve("p/B.class")));
     }
@@ -41,7 +41,7 @@ class SourceCompilerTest {
         SourceCompiler compiler = new SourceCompiler(DevConfig.builder()
                 .mainClass("p.C").classesDir(project.resolve("classes")).sourceDirs(List.of(src)).build());
 
-        SourceCompiler.Result result = compiler.compile(List.of(broken));
+        SourceCompiler.Result result = compiler.compile(List.of(broken), project.resolve("classes"));
         assertFalse(result.success());
         assertTrue(result.firstError().startsWith("C.java:3: cannot find symbol"), result.firstError());
         assertEquals(1, result.firstError().lines().count());

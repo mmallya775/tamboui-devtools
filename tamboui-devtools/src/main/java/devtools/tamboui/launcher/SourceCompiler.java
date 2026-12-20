@@ -18,7 +18,8 @@ import java.util.Locale;
 import java.util.stream.Collectors;
 
 /**
- * Compiles changed source files into the classes directory, in process, with the JDK compiler.
+ * Compiles source files into an output directory, in process, with the JDK compiler, against the
+ * classes directory and the classpath.
  * Only the changed files are passed to javac; everything else is resolved from the classes
  * directory and the classpath (and, if newer, from the source path).
  */
@@ -43,14 +44,14 @@ final class SourceCompiler {
         }
     }
 
-    Result compile(List<Path> sources) throws IOException {
-        Files.createDirectories(config.classesDir);
+    Result compile(List<Path> sources, Path outputDir) throws IOException {
+        Files.createDirectories(outputDir);
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         Charset charset = Charset.forName(config.encoding);
         try (StandardJavaFileManager files = javac.getStandardFileManager(diagnostics, Locale.getDefault(), charset)) {
             List<String> options = new ArrayList<>();
             options.add("-d");
-            options.add(config.classesDir.toString());
+            options.add(outputDir.toString());
             options.add("-classpath");
             options.add(join(withClassesFirst(config.compileClasspath)));
             if (!config.sourceDirs.isEmpty()) {

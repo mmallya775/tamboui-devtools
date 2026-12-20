@@ -14,8 +14,10 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.stream.Stream;
 
@@ -41,7 +43,7 @@ public final class DevSession {
     private final Semaphore relaunch = new Semaphore(0);
     private volatile boolean appRunning;
     private volatile Process process;
-    private SourceCompiler compiler;
+    private final IncrementalBuild build;
 
     /**
      * @param config  session configuration
@@ -51,6 +53,7 @@ public final class DevSession {
         this.config = config;
         this.console = console;
         this.log = new DevLog(config.sessionDir.resolve(SessionLayout.LOG_FILE), "dev", console, () -> !appRunning);
+        this.build = new IncrementalBuild(config, new SourceCompiler(config));
     }
 
     /**
@@ -62,7 +65,6 @@ public final class DevSession {
      */
     public int run() throws IOException, InterruptedException {
         prepareSessionDir();
-        compiler = new SourceCompiler(config);
         Path agentJar = AgentJarLocator.locate(config.sessionDir);
         Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
         Runtime.getRuntime().addShutdownHook(killChild);
@@ -171,7 +173,8 @@ public final class DevSession {
     // ------------------------------------------------------------------ change handling
 
     void onSourcesChanged(List<FileChange> changes) {
-        List<Path> toCompile = new ArrayList<>();
+        List<Path> saved = new ArrayList<>();
+        Set<String> removed = new LinkedHashSet<>();
         boolean anyChange = false;
         for (FileChange change : changes) {
             if (config.sourceDirs.contains(change.root())) {
@@ -179,18 +182,17 @@ public final class DevSession {
                     continue;
                 }
                 if (change.kind() == FileChange.Kind.REMOVED) {
-                    deleteClassesOf(change);
-                    anyChange = true;
+                    removed.addAll(deleteClassesOf(change));
                 } else {
-                    toCompile.add(change.path());
+                    saved.add(change.path());
                 }
             } else {
                 syncResource(change);
                 anyChange = true;
             }
         }
-        if (!toCompile.isEmpty()) {
-            if (!compile(toCompile)) {
+        if (!saved.isEmpty() || !removed.isEmpty()) {
+            if (!compile(saved, removed)) {
                 return;
             }
             anyChange = true;
@@ -200,14 +202,17 @@ public final class DevSession {
         }
     }
 
-    boolean compile(List<Path> sources) {
+    boolean compile(List<Path> saved, Set<String> removed) {
         long start = System.nanoTime();
         try {
-            SourceCompiler.Result result = compiler.compile(sources);
+            IncrementalBuild.Outcome outcome = build.build(saved, removed);
+            SourceCompiler.Result result = outcome.result();
             long millis = (System.nanoTime() - start) / 1_000_000;
             if (result.success()) {
                 writeStatus("OK", null, "");
-                log.info("compiled " + names(sources) + " in " + millis + " ms");
+                if (!outcome.compiled().isEmpty()) {
+                    log.info("compiled " + names(outcome.compiled()) + " in " + millis + " ms");
+                }
                 if (!result.report().isBlank()) {
                     log.info(result.report());
                 }
@@ -238,26 +243,34 @@ public final class DevSession {
         }
     }
 
-    /** Deletes Foo.class and Foo$*.class when Foo.java goes away. */
-    private void deleteClassesOf(FileChange change) {
+    /**
+     * Deletes Foo.class and Foo$*.class when Foo.java goes away.
+     *
+     * @return internal names of the deleted classes
+     */
+    private Set<String> deleteClassesOf(FileChange change) {
+        Set<String> deleted = new LinkedHashSet<>();
         String file = change.relative().getFileName().toString();
         String simpleName = file.substring(0, file.length() - ".java".length());
         Path parent = change.relative().getParent();
         Path packageDir = parent == null ? config.classesDir : config.classesDir.resolve(parent);
         if (!Files.isDirectory(packageDir)) {
-            return;
+            return deleted;
         }
+        String prefix = parent == null ? "" : parent.toString().replace('\\', '/') + "/";
         try (Stream<Path> files = Files.list(packageDir)) {
             for (Path p : files.toList()) {
                 String name = p.getFileName().toString();
                 if (name.equals(simpleName + ".class") || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
                     Files.deleteIfExists(p);
+                    deleted.add(prefix + name.substring(0, name.length() - ".class".length()));
                 }
             }
             log.info("source removed: " + change.unixPath());
         } catch (IOException e) {
             log.info("could not remove classes of " + change.unixPath() + ": " + e);
         }
+        return deleted;
     }
 
     private void writeStatus(String state, String summary, String report) {
