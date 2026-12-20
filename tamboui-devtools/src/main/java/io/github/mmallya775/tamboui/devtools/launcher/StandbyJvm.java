@@ -49,6 +49,8 @@ final class StandbyJvm implements AutoCloseable {
     private volatile boolean enabled = true;
     private volatile Boolean probed;
     private Waiting waiting;
+    /** Every standby process not released (yet), including those still starting. */
+    private final List<Process> unreleased = new ArrayList<>();
 
     /** A standby process and its connection. */
     private static final class Waiting {
@@ -211,6 +213,9 @@ final class StandbyJvm implements AutoCloseable {
             return null;
         }
         close(w.socket);
+        synchronized (unreleased) {
+            unreleased.remove(w.process); // the app now: stopped like any app run
+        }
         return w.process;
     }
 
@@ -227,6 +232,23 @@ final class StandbyJvm implements AutoCloseable {
         enabled = false;
         discard();
         close(server);
+        // Standby JVMs still starting up: they would halt by themselves once they can't connect,
+        // but the session must not end with a JVM of its own still around.
+        List<Process> starting;
+        synchronized (unreleased) {
+            starting = new ArrayList<>(unreleased);
+        }
+        for (Process p : starting) {
+            p.destroyForcibly();
+        }
+        for (Process p : starting) {
+            try {
+                p.waitFor(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private void disable(String reason) {
@@ -282,7 +304,19 @@ final class StandbyJvm implements AutoCloseable {
         } else {
             pb.inheritIO();
         }
-        Process process = pb.start();
+        Process process;
+        synchronized (unreleased) {
+            if (!enabled) {
+                return null;
+            }
+            process = pb.start();
+            unreleased.add(process);
+        }
+        process.onExit().thenRun(() -> {
+            synchronized (unreleased) {
+                unreleased.remove(process);
+            }
+        });
         Socket socket = accept(process);
         if (socket == null) {
             process.destroyForcibly();
