@@ -218,9 +218,16 @@ public final class DevSession {
         List<String> dirs = new ArrayList<>();
         dirs.add(config.classesDir.toString());
         for (Path entry : config.runtimeClasspath) {
-            if (Files.isDirectory(entry) && !entry.equals(config.classesDir)) {
-                dirs.add(entry.toString());
+            if (!Files.isDirectory(entry) || entry.equals(config.classesDir)) {
+                continue;
             }
+            if (config.sessionDir.startsWith(entry)) {
+                // The agent would take the session files (its own log) for changed resources and
+                // restart the app over and over.
+                log.info("not watching " + entry + " for changed classes: it holds the session directory");
+                continue;
+            }
+            dirs.add(entry.toString());
         }
         return dirs;
     }
