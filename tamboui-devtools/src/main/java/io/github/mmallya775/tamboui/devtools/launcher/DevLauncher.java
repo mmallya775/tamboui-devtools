@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.launcher;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,7 +38,15 @@ public final class DevLauncher {
             System.exit(2);
             return;
         }
-        int exit = new DevSession(config, System.err).run();
+        int exit;
+        try {
+            exit = new DevSession(config, System.err).run();
+        } catch (IOException e) {
+            // A session that can't start (another one running, no such java, a session directory
+            // that can't be written): the message says it, a stack trace would only bury it.
+            System.err.println("error: " + e.getMessage());
+            exit = 1;
+        }
         System.exit(exit);
     }
 
