@@ -82,7 +82,8 @@ public final class DevAgent {
                             "tamboui-dev-classes",
                             config.classesDirs(),
                             Duration.ofMillis(250),
-                            DevAgent::onClassesChanged)
+                            DevAgent::onClassesChanged,
+                            t -> log.info("handling changed classes failed: " + t))
                     .start();
         } catch (IOException e) {
             log.info("cannot watch " + config.classesDirs() + ": " + e);

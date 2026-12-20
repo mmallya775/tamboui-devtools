@@ -104,11 +104,23 @@ final class IncrementalBuild {
      *                directory right away
      */
     synchronized Outcome build(List<Path> saved, List<Path> deleted) throws IOException {
+        Set<Path> batch = new LinkedHashSet<>(saved);
+        try {
+            return build(batch, deleted);
+        } catch (IOException | RuntimeException | Error e) {
+            // Nothing was compiled, or not published: keep the batch for the next build, as after
+            // a compile error. Otherwise a file saved once would stay unapplied until saved again.
+            failed.addAll(batch);
+            throw e;
+        }
+    }
+
+    /** @param batch the saved sources; what else gets compiled is added to it */
+    private Outcome build(Set<Path> batch, List<Path> deleted) throws IOException {
         Set<String> removed = new LinkedHashSet<>();
         for (Path source : deleted) {
             removed.addAll(deleteClassesOf(source));
         }
-        Set<Path> batch = new LinkedHashSet<>(saved);
         failed.removeIf(p -> !Files.isRegularFile(p));
         batch.addAll(failed);
         if (!removed.isEmpty()) {
@@ -304,12 +316,20 @@ final class IncrementalBuild {
             if (!Files.exists(published)) {
                 continue; // a new class: nothing was compiled against it yet
             }
-            if (!ClassApi.fingerprint(Files.readAllBytes(staged))
-                    .equals(ClassApi.fingerprint(Files.readAllBytes(published)))) {
+            if (!ClassApi.fingerprint(Files.readAllBytes(staged)).equals(fingerprint(published))) {
                 changed.add(internalName(rel));
             }
         }
         return changed;
+    }
+
+    /** The published class's fingerprint, or null if it isn't a readable class file (then it changed). */
+    private static String fingerprint(Path published) throws IOException {
+        try {
+            return ClassApi.fingerprint(Files.readAllBytes(published));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -326,9 +346,14 @@ final class IncrementalBuild {
                     continue;
                 }
                 byte[] bytes = Files.readAllBytes(classFile);
-                Set<String> refs = ClassApi.referencedClasses(bytes);
-                if (classes.stream().anyMatch(refs::contains)) {
-                    sourceOf(self, bytes).ifPresent(result::add);
+                try {
+                    Set<String> refs = ClassApi.referencedClasses(bytes);
+                    if (classes.stream().anyMatch(refs::contains)) {
+                        sourceOf(self, bytes).ifPresent(result::add);
+                    }
+                } catch (IllegalArgumentException e) {
+                    // Not a readable class file (half written by an IDE build): nothing depends on
+                    // it. Its source, if any, is still found by name below.
                 }
             }
         }

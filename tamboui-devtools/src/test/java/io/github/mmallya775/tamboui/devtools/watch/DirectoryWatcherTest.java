@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 class DirectoryWatcherTest {
 
@@ -121,10 +123,11 @@ class DirectoryWatcherTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_ERR) // replaces System.err for a moment
     void failingListenerDoesNotWriteToTheTerminal() throws Exception {
         java.io.PrintStream originalErr = System.err;
         java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
-        LinkedBlockingQueue<RuntimeException> failures = new LinkedBlockingQueue<>();
+        LinkedBlockingQueue<Throwable> failures = new LinkedBlockingQueue<>();
         System.setErr(new java.io.PrintStream(err, true));
         try (DirectoryWatcher watcher = new DirectoryWatcher(
                         "test-watch",
@@ -141,5 +144,36 @@ class DirectoryWatcherTest {
             System.setErr(originalErr);
         }
         assertEquals("", err.toString());
+    }
+
+    @Test
+    void watcherSurvivesAnErrorThrownByTheListener() throws Exception {
+        // A LinkageError from an annotation processor, or an AssertionError in a hot swap, must not
+        // end the watcher thread: every later save would then be ignored without a word.
+        LinkedBlockingQueue<List<FileChange>> batches = new LinkedBlockingQueue<>();
+        LinkedBlockingQueue<Throwable> failures = new LinkedBlockingQueue<>();
+        java.util.concurrent.atomic.AtomicBoolean first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try (DirectoryWatcher watcher = new DirectoryWatcher(
+                        "test-watch",
+                        List.of(dir),
+                        Duration.ofMillis(50),
+                        changes -> {
+                            if (first.getAndSet(false)) {
+                                throw new NoClassDefFoundError("boom");
+                            }
+                            batches.add(changes);
+                        },
+                        failures::add)
+                .start()) {
+            Files.writeString(dir.resolve("a.txt"), "x");
+            Throwable failure = failures.poll(5, TimeUnit.SECONDS);
+            assertNotNull(failure, "failure not reported");
+            assertTrue(failure instanceof NoClassDefFoundError, failure.toString());
+
+            Files.writeString(dir.resolve("b.txt"), "y");
+            List<FileChange> batch = batches.poll(5, TimeUnit.SECONDS);
+            assertNotNull(batch, "the watcher stopped after the listener failed");
+            assertEquals("b.txt", batch.getFirst().unixPath());
+        }
     }
 }

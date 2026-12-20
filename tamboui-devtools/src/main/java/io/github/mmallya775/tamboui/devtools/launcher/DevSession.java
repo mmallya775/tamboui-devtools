@@ -103,6 +103,8 @@ public final class DevSession {
                 // after the app exits) keeps a fix saved right as the app crashed from being lost.
                 relaunch.drainPermits();
                 exitCode = launch(agentJar);
+                // No agent listens there any more; a poke must not reach whatever takes the port next.
+                Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.AGENT_PORT_FILE));
                 if (Files.exists(restartMarker())) {
                     String reason = Files.readString(restartMarker()).strip();
                     log.info("restarting app (" + reason + ")");
@@ -216,9 +218,16 @@ public final class DevSession {
         List<String> dirs = new ArrayList<>();
         dirs.add(config.classesDir.toString());
         for (Path entry : config.runtimeClasspath) {
-            if (Files.isDirectory(entry) && !entry.equals(config.classesDir)) {
-                dirs.add(entry.toString());
+            if (!Files.isDirectory(entry) || entry.equals(config.classesDir)) {
+                continue;
             }
+            if (config.sessionDir.startsWith(entry)) {
+                // The agent would take the session files (its own log) for changed resources and
+                // restart the app over and over.
+                log.info("not watching " + entry + " for changed classes: it holds the session directory");
+                continue;
+            }
+            dirs.add(entry.toString());
         }
         return dirs;
     }
@@ -329,8 +338,13 @@ public final class DevSession {
                 + (summary == null ? "" : summary.replace('\n', ' '))
                 + System.lineSeparator()
                 + report;
+        // The agent reads the file at any time: it must see the old or the new status, never an
+        // empty or half-written one (which hid an error badge, or showed a wrong one, for a moment).
+        Path file = config.sessionDir.resolve(SessionLayout.STATUS_FILE);
+        Path tmp = config.sessionDir.resolve(SessionLayout.STATUS_FILE + ".tmp");
         try {
-            Files.writeString(config.sessionDir.resolve(SessionLayout.STATUS_FILE), text);
+            Files.writeString(tmp, text);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             log.info("could not write status: " + e);
         }
