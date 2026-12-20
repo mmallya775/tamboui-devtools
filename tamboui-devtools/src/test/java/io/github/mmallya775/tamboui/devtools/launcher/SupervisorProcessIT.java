@@ -45,12 +45,26 @@ class SupervisorProcessIT {
     void appEndsWhenTheSupervisorIsKilled() throws Exception {
         start(app(""));
         ProcessHandle app = awaitApp();
+        ProcessHandle standby = awaitStandby();
 
         // SIGKILL (kill -9, an IDE's force stop): no shutdown hook runs in the supervisor. The app
-        // must not live on in the background, holding the terminal in raw mode.
+        // must not live on in the background, holding the terminal in raw mode, and neither may
+        // the JVM kept ready for the next restart.
         supervisor.destroyForcibly();
         assertTrue(supervisor.waitFor(10, TimeUnit.SECONDS), "supervisor did not exit");
         assertTrue(awaitExit(app, 5), "app left running");
+        assertTrue(awaitExit(standby, 5), "standby JVM left running");
+    }
+
+    @Test
+    void stoppingTheSupervisorStopsTheStandbyJvm() throws Exception {
+        start(app(""));
+        awaitApp();
+        ProcessHandle standby = awaitStandby();
+
+        supervisor.destroy();
+        assertTrue(supervisor.waitFor(10, TimeUnit.SECONDS), "supervisor did not exit");
+        assertTrue(awaitExit(standby, 5), "standby JVM left running");
     }
 
     @Test
@@ -133,6 +147,24 @@ class SupervisorProcessIT {
             Thread.sleep(50);
         }
         fail("app did not start: " + Files.readString(project.resolve("supervisor.out")));
+        return null;
+    }
+
+    /** The JVM the supervisor keeps ready for the next restart. */
+    private ProcessHandle awaitStandby() throws Exception {
+        Path log = project.resolve("target/tamboui-dev").resolve(SessionLayout.LOG_FILE);
+        java.util.regex.Pattern started = java.util.regex.Pattern.compile("standby JVM started \\(pid (\\d+)\\)");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            java.util.regex.Matcher m = started.matcher(Files.exists(log) ? Files.readString(log) : "");
+            if (m.find()) {
+                Optional<ProcessHandle> standby = ProcessHandle.of(Long.parseLong(m.group(1)));
+                assertTrue(standby.isPresent(), "standby JVM already gone");
+                return standby.get();
+            }
+            Thread.sleep(50);
+        }
+        fail("no standby JVM: " + (Files.exists(log) ? Files.readString(log) : ""));
         return null;
     }
 

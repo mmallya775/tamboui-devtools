@@ -39,6 +39,44 @@ public final class SessionLayout {
     /** Log file of the dev session (the terminal belongs to the app while it runs). */
     public static final String LOG_FILE = "dev.log";
 
+    /**
+     * System property on a standby JVM, the one the supervisor starts ahead of the next restart:
+     * {@code port:token:sourcePid[:probe]}. The agent removes it before the app runs.
+     */
+    public static final String STANDBY_PROPERTY = "tamboui.devtools.standby";
+
+    /**
+     * The class-init log ({@code -Xlog:class+init}) of the last finished run: which classes it
+     * initialized, in order. A standby JVM initializes the same ones ahead of time.
+     */
+    public static final String CLASS_INIT_LOG = "class-init.log";
+
+    /** The settings verdict (see {@link #classInitSettings}) of the last finished run. */
+    public static final String CLASS_INIT_SETTINGS = "class-init.settings";
+
+    /** Where the JVM's output goes while the supervisor checks that a standby JVM starts silently. */
+    public static final String STANDBY_PROBE_OUTPUT = "standby-probe.out";
+
+    /** The class-init log a running app writes; {@code %p} in {@code -Xlog} is the process id. */
+    public static String classInitLog(long pid) {
+        return "class-init-" + pid + ".log";
+    }
+
+    /** {@code -Xlog} file name pattern of {@link #classInitLog}. */
+    public static final String CLASS_INIT_LOG_PATTERN = "class-init-%p.log";
+
+    /**
+     * Written by the agent of a run: {@link #SETTINGS_UNCHANGED}, or the JVM-wide settings (system
+     * properties, default locale or time zone) the app changed after it started. Static
+     * initializers run ahead of time in a standby JVM would not see such changes.
+     */
+    public static String classInitSettings(long pid) {
+        return "class-init-" + pid + ".settings";
+    }
+
+    /** Content of {@link #classInitSettings} when the app changed none. */
+    public static final String SETTINGS_UNCHANGED = "unchanged";
+
     // Keys of session.properties
     public static final String KEY_CLASSES_DIRS = "classesDirs";
     public static final String KEY_HOTSWAP = "hotswap";

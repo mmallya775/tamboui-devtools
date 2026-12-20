@@ -58,6 +58,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>,
                                       and AutoRestore.runStarting(...) at the start of TuiRunner.run
       AutoRestore.java                state across restarts without app code (public: instrumented code)
+      Standby.java                    standby JVM side: waits in premain, prepares library classes
       StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
       StateSnapshot.java              class-independent graph copy + binary form
       StateMerger.java                three-way restore (base / last / current) into live objects
@@ -66,6 +67,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
     launcher/                         the supervisor
       DevSession.java                 session loop: launch, watch, compile, relaunch
+      StandbyJvm.java                 keeps the next app JVM started and prepared for a restart
       IncrementalBuild.java           staging, API-change detection, dependents, pending failures,
                                       stale classes, routing classes to their module
       ClassApi.java                   class fingerprint / references (class-file API)
@@ -110,6 +112,17 @@ docs/guide.md                         user guide
    - restart marker present → relaunch;
    - exit code 0 → end the session;
    - anything else → wait for the next good change, then relaunch.
+
+   A relaunch normally releases the **standby JVM** (`StandbyJvm`, agent side `Standby`): started
+   with the app's command line once the app is up, it waits in `premain` and meanwhile initializes
+   the JDK and library classes the running app initialized, in order (from its
+   `-Xlog:class+init` file). It never loads a class from a classes directory (it refuses if one
+   gets loaded), touches nothing of the agent before its release, only loads classes when the app
+   changed system properties, locale or time zone at run time, and halts when its connection to
+   the supervisor closes. The first one of a session is a probe whose output goes to a file: a JVM
+   that prints at startup would print over the app, so then there is none. `tamboui.standby=false`
+   turns it off; Windows, non-HotSpot JVMs and options that clash in two JVMs (debug ports, other
+   agents, log files) never get one.
 
 ## Automatic state restore
 
