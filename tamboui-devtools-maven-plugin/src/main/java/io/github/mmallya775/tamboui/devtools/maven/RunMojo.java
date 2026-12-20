@@ -4,14 +4,14 @@ import io.github.mmallya775.tamboui.devtools.launcher.DevConfig;
 import io.github.mmallya775.tamboui.devtools.launcher.DevSession;
 import java.io.Console;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import javax.inject.Inject;
 import org.apache.maven.execution.MavenSession;
-import org.apache.maven.model.Plugin;
 import org.apache.maven.model.Resource;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -21,7 +21,13 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
-import org.codehaus.plexus.util.xml.Xpp3Dom;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.collection.CollectRequest;
+import org.eclipse.aether.graph.Dependency;
+import org.eclipse.aether.graph.Exclusion;
+import org.eclipse.aether.resolution.DependencyRequest;
+import org.eclipse.aether.resolution.DependencyResolutionException;
 
 /**
  * Runs the application in dev mode: code changes are compiled as you save and hot-swapped into the
@@ -37,12 +43,19 @@ public class RunMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;
 
+    /** The project as the forked process-classes build left it (with roots added by other plugins). */
+    @Parameter(defaultValue = "${executedProject}", readonly = true)
+    private MavenProject executedProject;
+
     @Parameter(defaultValue = "${session}", readonly = true, required = true)
     private MavenSession session;
 
+    private final RepositorySystem repositorySystem;
+
     /**
-     * Main class of the app. Defaults to the {@code exec.mainClass} property or the
-     * {@code mainClass} configured for exec-maven-plugin.
+     * Main class of the app. Defaults to the {@code exec.mainClass} property, the {@code mainClass}
+     * configured for exec-maven-plugin or the manifest {@code mainClass} of maven-jar-plugin. If none
+     * is set and the compiled classes contain exactly one main method, that class is used.
      */
     @Parameter(property = "tamboui.mainClass")
     private String mainClass;
@@ -51,7 +64,10 @@ public class RunMojo extends AbstractMojo {
     @Parameter
     private List<String> arguments = new ArrayList<>();
 
-    /** Program arguments as one space-separated string, e.g. {@code -Dtamboui.args="--demo x"}. */
+    /**
+     * Program arguments as one string, e.g. {@code -Dtamboui.args="--demo x"}. Quotes group words:
+     * {@code -Dtamboui.args="--title 'Hello world'"}.
+     */
     @Parameter(property = "tamboui.args")
     private String commandlineArgs;
 
@@ -59,7 +75,7 @@ public class RunMojo extends AbstractMojo {
     @Parameter
     private List<String> jvmArguments = new ArrayList<>();
 
-    /** Extra JVM options as one space-separated string. */
+    /** Extra JVM options as one string, split like {@code tamboui.args}. */
     @Parameter(property = "tamboui.jvmArgs")
     private String commandlineJvmArgs;
 
@@ -105,13 +121,17 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.release")
     private String release;
 
-    /** Source encoding for recompiled sources. */
-    @Parameter(defaultValue = "${project.build.sourceEncoding}")
+    /**
+     * Source encoding for recompiled sources. Defaults to maven-compiler-plugin's {@code encoding}, or
+     * {@code project.build.sourceEncoding}.
+     */
+    @Parameter
     private String encoding;
 
     /**
      * Extra javac options for recompiled sources, on top of those taken from maven-compiler-plugin
-     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release).
+     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release,
+     * {@code proc}, {@code annotationProcessors} and {@code annotationProcessorPaths}).
      */
     @Parameter
     private List<String> compilerArgs = new ArrayList<>();
@@ -124,61 +144,57 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.skip", defaultValue = "false")
     private boolean skip;
 
+    /**
+     * @param repositorySystem resolves annotationProcessorPaths
+     */
+    @Inject
+    public RunMojo(RepositorySystem repositorySystem) {
+        this.repositorySystem = repositorySystem;
+    }
+
     @Override
     public void execute() throws MojoExecutionException {
         if (skip) {
             getLog().info("tamboui-dev:run skipped");
             return;
         }
-        boolean multiModule = session.getProjects().size() > 1;
         if ("pom".equals(project.getPackaging())) {
             getLog().info("Skipping " + project.getArtifactId() + ": pom packaging");
             return;
         }
-        String main = resolveMainClass();
+        MavenProject built = executedProject != null ? executedProject : project;
+        Path classes = Path.of(built.getBuild().getOutputDirectory());
+        String main = resolveMainClass(classes);
         if (main == null) {
-            if (multiModule && !isLastProject()) {
-                // e.g. a library module built by -am before the app module
-                getLog().info("Skipping " + project.getArtifactId() + ": no main class configured");
-                return;
-            }
-            throw new MojoExecutionException("""
-                No main class configured. Either add
-                    <configuration><mainClass>com.example.App</mainClass></configuration>
-                to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
-                or pass -Dtamboui.mainClass=com.example.App\
-                """);
+            return;
         }
         warnIfNoTerminal();
 
-        Path classes = Path.of(project.getBuild().getOutputDirectory());
         Path buildDir =
-                Path.of(project.getBuild().getDirectory()).toAbsolutePath().normalize();
+                Path.of(built.getBuild().getDirectory()).toAbsolutePath().normalize();
 
-        List<Path> sources = project.getCompileSourceRoots().stream()
+        List<Path> sources = built.getCompileSourceRoots().stream()
                 .map(Path::of)
                 .map(p -> p.toAbsolutePath().normalize())
                 .filter(p -> !p.startsWith(buildDir)) // generated sources are not edited by hand
                 .filter(Files::isDirectory)
+                .distinct()
                 .toList();
-        List<Path> resources = project.getResources().stream()
-                .map(Resource::getDirectory)
-                .map(Path::of)
-                .filter(Files::isDirectory)
-                .toList();
-        boolean filtered = project.getResources().stream().anyMatch(Resource::isFiltering);
-        if (filtered) {
-            getLog().warn("Resource filtering is not applied to resources copied in dev mode.");
-        }
+        List<Path> resources = ResourceRoots.watchable(built.getResources(), getLog()::warn);
 
         List<String> args = new ArrayList<>(arguments);
-        args.addAll(split(commandlineArgs));
         List<String> jvm = new ArrayList<>(jvmArguments);
-        jvm.addAll(split(commandlineJvmArgs));
+        try {
+            args.addAll(Arguments.split(commandlineArgs));
+            jvm.addAll(Arguments.split(commandlineJvmArgs));
+        } catch (IllegalArgumentException e) {
+            throw new MojoExecutionException(e.getMessage());
+        }
 
         CompilerSettings compiler =
-                CompilerSettings.from(project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
+                CompilerSettings.from(built.getPlugin(CompilerSettings.COMPILER_PLUGIN), built.getProperties());
         List<String> javacArgs = new ArrayList<>(compiler.javacArgs());
+        javacArgs.addAll(annotationProcessingArgs(built, compiler));
         javacArgs.addAll(compilerArgs);
         if (compiler.enablePreview() && !jvm.contains("--enable-preview")) {
             jvm.add("--enable-preview"); // classes compiled with preview features need it to load
@@ -190,13 +206,13 @@ public class RunMojo extends AbstractMojo {
                     .mainClass(main)
                     .appArgs(args)
                     .jvmArgs(jvm)
-                    .runtimeClasspath(paths(project.getRuntimeClasspathElements()))
-                    .compileClasspath(paths(project.getCompileClasspathElements()))
+                    .runtimeClasspath(paths(built.getRuntimeClasspathElements()))
+                    .compileClasspath(paths(built.getCompileClasspathElements()))
                     .classesDir(classes)
                     .sourceDirs(sources)
                     .resourceDirs(resources)
                     .release(release != null && !release.isBlank() ? release : compiler.release())
-                    .encoding(encoding)
+                    .encoding(encoding != null && !encoding.isBlank() ? encoding : compiler.encoding())
                     .compilerArgs(javacArgs)
                     .workingDir(workingDirectory.toPath())
                     .sessionDir(sessionDirectory.toPath())
@@ -279,27 +295,134 @@ public class RunMojo extends AbstractMojo {
                 .toList();
     }
 
+    /**
+     * The processor path and the generated-sources directory, as maven-compiler-plugin passes them.
+     * Without them javac (JDK 23 and later) runs no processors at all, so a save in a Lombok or
+     * MapStruct project failed to compile in the session.
+     */
+    private List<String> annotationProcessingArgs(MavenProject built, CompilerSettings compiler)
+            throws MojoExecutionException {
+        if (!compiler.annotationProcessing()) {
+            return List.of();
+        }
+        List<String> args = new ArrayList<>();
+        if (!compiler.processorPaths().isEmpty() && !compilerArgs.contains("-processorpath")) {
+            List<String> files = new ArrayList<>();
+            for (Path file : resolveProcessorPath(built, compiler.processorPaths())) {
+                files.add(file.toString());
+            }
+            args.add("-processorpath");
+            args.add(String.join(File.pathSeparator, files));
+        }
+        // Generated sources go where the build puts them; otherwise javac writes them next to the
+        // classes and the session would move them into the classes directory.
+        Path generated = compiler.generatedSourcesDirectory() != null
+                ? Path.of(compiler.generatedSourcesDirectory())
+                : Path.of(built.getBuild().getDirectory(), "generated-sources", "annotations");
+        try {
+            Files.createDirectories(generated);
+        } catch (IOException e) {
+            throw new MojoExecutionException("Cannot create " + generated, e);
+        }
+        args.add("-s");
+        args.add(generated.toAbsolutePath().toString());
+        return args;
+    }
+
+    private List<Path> resolveProcessorPath(MavenProject built, List<CompilerSettings.ProcessorPath> paths)
+            throws MojoExecutionException {
+        CollectRequest collect = new CollectRequest();
+        collect.setRepositories(built.getRemoteProjectRepositories());
+        for (CompilerSettings.ProcessorPath path : paths) {
+            String version = path.version() != null ? path.version() : managedVersion(built, path);
+            if (version == null) {
+                throw new MojoExecutionException("No version for annotation processor path " + path.groupId() + ":"
+                        + path.artifactId() + " (neither in the path nor in dependencyManagement)");
+            }
+            List<Exclusion> exclusions = path.exclusions().stream()
+                    .map(e -> e.split(":", 2))
+                    .map(e -> new Exclusion(e[0], e.length > 1 ? e[1] : "*", "*", "*"))
+                    .toList();
+            collect.addDependency(new Dependency(
+                    new DefaultArtifact(path.groupId(), path.artifactId(), path.classifier(), path.type(), version),
+                    "runtime",
+                    false,
+                    exclusions));
+        }
+        try {
+            return repositorySystem
+                    .resolveDependencies(session.getRepositorySession(), new DependencyRequest(collect, null))
+                    .getArtifactResults()
+                    .stream()
+                    .map(result -> result.getArtifact().getFile().toPath())
+                    .toList();
+        } catch (DependencyResolutionException e) {
+            throw new MojoExecutionException("Cannot resolve annotationProcessorPaths: " + e.getMessage(), e);
+        }
+    }
+
+    private static String managedVersion(MavenProject built, CompilerSettings.ProcessorPath path) {
+        if (built.getDependencyManagement() == null) {
+            return null;
+        }
+        return built.getDependencyManagement().getDependencies().stream()
+                .filter(d -> d.getGroupId().equals(path.groupId())
+                        && d.getArtifactId().equals(path.artifactId()))
+                .map(org.apache.maven.model.Dependency::getVersion)
+                .findFirst()
+                .orElse(null);
+    }
+
     private boolean isLastProject() {
         List<MavenProject> projects = session.getProjects();
         return projects.get(projects.size() - 1).getId().equals(project.getId());
     }
 
-    private String resolveMainClass() {
-        if (mainClass != null && !mainClass.isBlank()) {
-            return mainClass;
-        }
-        String fromProperty = project.getProperties().getProperty("exec.mainClass");
-        if (fromProperty != null && !fromProperty.isBlank()) {
-            return fromProperty;
-        }
-        Plugin exec = project.getPlugin("org.codehaus.mojo:exec-maven-plugin");
-        if (exec != null && exec.getConfiguration() instanceof Xpp3Dom dom && dom.getChild("mainClass") != null) {
-            String value = dom.getChild("mainClass").getValue();
-            if (value != null && !value.isBlank() && !value.contains("${")) {
-                return value.strip();
+    /**
+     * @return the main class, or null if this module should be skipped
+     */
+    private String resolveMainClass(Path classes) throws MojoExecutionException {
+        // In a reactor build (e.g. -pl app -am) only the app module is run; libraries built before it
+        // are skipped unless they hold the configured main class themselves.
+        boolean mayRun = session.getProjects().size() <= 1 || isLastProject();
+        String configured = MainClasses.configured(
+                mainClass,
+                session.getUserProperties(),
+                project.getProperties(),
+                project.getPlugin(MainClasses.EXEC_PLUGIN),
+                project.getPlugin(MainClasses.JAR_PLUGIN));
+        if (configured != null) {
+            if (!mayRun && !Files.exists(classes.resolve(configured.replace('.', '/') + ".class"))) {
+                getLog().info("Skipping " + project.getArtifactId() + ": " + configured + " is not in this module");
+                return null;
             }
+            return configured;
         }
-        return null;
+        if (!mayRun) {
+            getLog().info("Skipping " + project.getArtifactId() + ": no main class configured");
+            return null;
+        }
+        List<String> found;
+        try {
+            found = MainClasses.find(classes);
+        } catch (IOException e) {
+            throw new MojoExecutionException("Cannot look for a main class in " + classes, e);
+        }
+        if (found.size() == 1) {
+            getLog().info("Main class: " + found.get(0) + " (the only one found; set <mainClass> to choose)");
+            return found.get(0);
+        }
+        String how = """
+            Add
+                <configuration><mainClass>com.example.App</mainClass></configuration>
+            to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
+            or pass -Dtamboui.mainClass=com.example.App\
+            """;
+        if (found.isEmpty()) {
+            throw new MojoExecutionException("No main class configured, and none found in " + classes + ". " + how);
+        }
+        throw new MojoExecutionException(
+                "No main class configured, and several found: " + String.join(", ", found) + ". " + how);
     }
 
     private void warnIfNoTerminal() {
@@ -312,12 +435,5 @@ public class RunMojo extends AbstractMojo {
 
     private static List<Path> paths(List<String> elements) {
         return elements.stream().map(Path::of).toList();
-    }
-
-    private static List<String> split(String line) {
-        if (line == null || line.isBlank()) {
-            return List.of();
-        }
-        return Arrays.stream(line.trim().split("\\s+")).toList();
     }
 }

@@ -75,6 +75,92 @@ class CompilerSettingsTest {
         assertTrue(s.javacArgs().isEmpty());
     }
 
+    @Test
+    void readsEncodingFromTheCompilerThenTheProperties() throws Exception {
+        Properties p = new Properties();
+        p.setProperty("project.build.sourceEncoding", "UTF-8");
+        assertEquals("UTF-8", CompilerSettings.from(null, p).encoding());
+        p.setProperty("maven.compiler.encoding", "UTF-16");
+        assertEquals("UTF-16", CompilerSettings.from(null, p).encoding());
+        assertEquals(
+                "ISO-8859-1",
+                CompilerSettings.from(plugin("<configuration><encoding>ISO-8859-1</encoding></configuration>"), p)
+                        .encoding());
+        assertNull(CompilerSettings.from(null, new Properties()).encoding());
+    }
+
+    @Test
+    void readsAnnotationProcessorConfiguration() throws Exception {
+        CompilerSettings s = CompilerSettings.from(plugin("""
+            <configuration>
+              <annotationProcessorPaths>
+                <path>
+                  <groupId>org.projectlombok</groupId>
+                  <artifactId>lombok</artifactId>
+                  <version>1.18.46</version>
+                </path>
+                <path>
+                  <groupId>org.mapstruct</groupId>
+                  <artifactId>mapstruct-processor</artifactId>
+                  <classifier>all</classifier>
+                  <exclusions>
+                    <exclusion><groupId>x</groupId><artifactId>y</artifactId></exclusion>
+                  </exclusions>
+                </path>
+              </annotationProcessorPaths>
+              <annotationProcessors>
+                <annotationProcessor>lombok.launch.AnnotationProcessorHider$AnnotationProcessor</annotationProcessor>
+                <processor>org.mapstruct.ap.MappingProcessor</processor>
+              </annotationProcessors>
+              <generatedSourcesDirectory>/tmp/gen</generatedSourcesDirectory>
+            </configuration>\
+            """), new Properties());
+
+        assertEquals(
+                List.of(
+                        new CompilerSettings.ProcessorPath(
+                                "org.projectlombok", "lombok", "1.18.46", null, "jar", List.of()),
+                        new CompilerSettings.ProcessorPath(
+                                "org.mapstruct", "mapstruct-processor", null, "all", "jar", List.of("x:y"))),
+                s.processorPaths());
+        assertEquals("/tmp/gen", s.generatedSourcesDirectory());
+        assertTrue(s.annotationProcessing());
+        assertEquals(
+                List.of(
+                        "-processor",
+                        "lombok.launch.AnnotationProcessorHider$AnnotationProcessor,org.mapstruct.ap.MappingProcessor"),
+                s.javacArgs());
+    }
+
+    @Test
+    void procOption() throws Exception {
+        CompilerSettings none =
+                CompilerSettings.from(plugin("<configuration><proc>none</proc></configuration>"), new Properties());
+        assertEquals(List.of("-proc:none"), none.javacArgs());
+        assertFalse(none.annotationProcessing());
+
+        Properties p = new Properties();
+        p.setProperty("maven.compiler.proc", "full");
+        CompilerSettings full = CompilerSettings.from(null, p);
+        assertEquals(List.of("-proc:full"), full.javacArgs());
+        assertTrue(full.annotationProcessing());
+
+        assertFalse(CompilerSettings.from(null, new Properties()).annotationProcessing());
+    }
+
+    @Test
+    void procNoneWinsOverProcessorPaths() throws Exception {
+        CompilerSettings s = CompilerSettings.from(plugin("""
+            <configuration>
+              <proc>none</proc>
+              <annotationProcessorPaths>
+                <path><groupId>g</groupId><artifactId>a</artifactId><version>1</version></path>
+              </annotationProcessorPaths>
+            </configuration>\
+            """), new Properties());
+        assertFalse(s.annotationProcessing());
+    }
+
     private static Plugin plugin(String configuration) throws Exception {
         Plugin plugin = new Plugin();
         plugin.setGroupId("org.apache.maven.plugins");

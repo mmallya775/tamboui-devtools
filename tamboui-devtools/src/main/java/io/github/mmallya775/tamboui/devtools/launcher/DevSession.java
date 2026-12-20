@@ -90,7 +90,11 @@ public final class DevSession {
                         this::onSourcesChanged,
                         e -> log.info("handling a change failed: " + e))
                 .start()) {
-            build.warmUp();
+            Thread warmUp = build.warmUp();
+            if (build.runsAnnotationProcessors()) {
+                // Let processors load (and print any JDK warnings) before the app owns the terminal.
+                warmUp.join(5_000);
+            }
             int exitCode;
             while (true) {
                 Files.deleteIfExists(restartMarker());

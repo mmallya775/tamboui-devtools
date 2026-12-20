@@ -25,7 +25,18 @@
             <artifactId>tamboui-tui</artifactId>
             <scope>provided</scope>
         </dependency>
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
 
+        <!-- tests check the state restore with TamboUI's real widget state classes -->
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-widgets</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
