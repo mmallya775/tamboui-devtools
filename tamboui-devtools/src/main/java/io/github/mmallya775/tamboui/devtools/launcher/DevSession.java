@@ -329,8 +329,13 @@ public final class DevSession {
                 + (summary == null ? "" : summary.replace('\n', ' '))
                 + System.lineSeparator()
                 + report;
+        // The agent reads the file at any time: it must see the old or the new status, never an
+        // empty or half-written one (which hid an error badge, or showed a wrong one, for a moment).
+        Path file = config.sessionDir.resolve(SessionLayout.STATUS_FILE);
+        Path tmp = config.sessionDir.resolve(SessionLayout.STATUS_FILE + ".tmp");
         try {
-            Files.writeString(config.sessionDir.resolve(SessionLayout.STATUS_FILE), text);
+            Files.writeString(tmp, text);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             log.info("could not write status: " + e);
         }
