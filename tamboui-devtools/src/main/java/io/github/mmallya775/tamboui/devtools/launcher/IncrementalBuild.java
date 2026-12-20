@@ -2,6 +2,8 @@ package io.github.mmallya775.tamboui.devtools.launcher;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -334,14 +336,26 @@ final class IncrementalBuild {
         }
         Pattern names = namePattern(classes);
         if (names != null) {
+            Charset charset = sourceCharset();
             for (Path source : javaFiles()) {
-                if (names.matcher(Files.readString(source)).find()) {
+                // Decoded leniently: a byte the charset can't map only matters if it is in a name.
+                if (names.matcher(new String(Files.readAllBytes(source), charset))
+                        .find()) {
                     result.add(source);
                 }
             }
         }
         result.removeAll(exclude);
         return result;
+    }
+
+    /** The project's source encoding, as javac uses it; UTF-8 if the name is unknown. */
+    private Charset sourceCharset() {
+        try {
+            return Charset.forName(config.encoding);
+        } catch (RuntimeException e) {
+            return StandardCharsets.UTF_8;
+        }
     }
 
     private java.util.Optional<Path> sourceOf(String internalName, byte[] bytes) {
