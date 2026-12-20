@@ -11,7 +11,7 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
-val tambouiDevtools = "devtools.tamboui:tamboui-devtools:0.1.0-SNAPSHOT"
+val tambouiDevtools = "cloud.mallya:tamboui-devtools:0.1.0-SNAPSHOT"
 val tambouiDev by configurations.creating
 
 dependencies {
@@ -45,7 +45,7 @@ val tambouiDevTask = tasks.register("tambouiDev") {
         fun quote(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         val args = listOf(
             "-cp", launcherClasspath.asPath,
-            "devtools.tamboui.launcher.DevLauncher",
+            "cloud.mallya.tamboui.devtools.launcher.DevLauncher",
             "--main", mainClass,
             "--classes", classesDir.get().asFile.path,
             "--classpath", runtimeClasspath.asPath,

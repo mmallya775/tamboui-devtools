@@ -1,0 +1,175 @@
+package cloud.mallya.tamboui.devtools.agent;
+
+import cloud.mallya.tamboui.devtools.DevState;
+import cloud.mallya.tamboui.devtools.internal.DevLog;
+import cloud.mallya.tamboui.devtools.internal.SessionLayout;
+import cloud.mallya.tamboui.devtools.watch.DirectoryWatcher;
+import cloud.mallya.tamboui.devtools.watch.FileChange;
+
+import java.io.IOException;
+import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Java agent loaded into the application JVM by the dev supervisor
+ * ({@code -javaagent:tamboui-devtools.jar=<session dir>}).
+ * <p>
+ * It watches the compiled-class directories. Changed classes are hot-swapped and the UI is
+ * repainted, keeping all in-memory state. When a change cannot be swapped (or a resource changed),
+ * it asks the supervisor for a restart: it drops a marker file, quits the running {@code TuiRunner}s
+ * so the terminal is restored normally, and exits; {@link DevState} values are saved on the way out.
+ */
+public final class DevAgent {
+
+    private static final AtomicBoolean STARTED = new AtomicBoolean();
+    private static final AtomicBoolean RESTARTING = new AtomicBoolean();
+
+    private static AgentConfig config;
+    private static AgentLogger log = message -> { };
+    private static HotSwapper swapper;
+    private static UiHooks ui = UiHooks.NONE;
+
+    private DevAgent() {
+    }
+
+    /**
+     * Agent entry point.
+     *
+     * @param args the session directory
+     * @param inst instrumentation
+     */
+    public static void premain(String args, Instrumentation inst) {
+        if (!STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        Path session = args != null && !args.isBlank() ? Path.of(args) : SessionLayout.currentSession();
+        if (session == null) {
+            System.err.println("[tamboui-devtools] agent loaded without a session directory; disabled");
+            return;
+        }
+        if (System.getProperty(SessionLayout.SESSION_PROPERTY) == null) {
+            System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
+        }
+        DevLog fileLog = DevLog.fileOnly(session.resolve(SessionLayout.LOG_FILE), "agent");
+        log = fileLog::info;
+        try {
+            config = AgentConfig.load(session);
+        } catch (IOException e) {
+            log.info("cannot read session config, agent disabled: " + e);
+            return;
+        }
+        swapper = new HotSwapper(inst);
+        inst.addTransformer(new TuiRunnerTransformer(log));
+        RunnerRegistry.onRegister(DevAgent::runnerStarted);
+
+        try {
+            new DirectoryWatcher("tamboui-dev-classes", config.classesDirs(), Duration.ofMillis(250),
+                    DevAgent::onClassesChanged).start();
+        } catch (IOException e) {
+            log.info("cannot watch " + config.classesDirs() + ": " + e);
+            return;
+        }
+        log.info("agent ready (hotswap=" + config.hotswap() + ", pid=" + ProcessHandle.current().pid() + ")");
+    }
+
+    static void runnerStarted(Object runner) {
+        log.info("TuiRunner started");
+        if (config.overlay()) {
+            ui = UiHooks.install(runner, config, log, ui);
+        }
+    }
+
+    static void onClassesChanged(List<FileChange> changes) {
+        if (RESTARTING.get()) {
+            return;
+        }
+        List<FileChange> classes = new ArrayList<>();
+        List<FileChange> resources = new ArrayList<>();
+        for (FileChange c : changes) {
+            (c.hasExtension(".class") ? classes : resources).add(c);
+        }
+        if (!resources.isEmpty() && config.restartOnResourceChange()) {
+            requestRestart("resources changed: " + describe(resources));
+            return;
+        }
+        if (classes.isEmpty()) {
+            return;
+        }
+        if (!config.hotswap()) {
+            requestRestart("classes changed (hot swap disabled)");
+            return;
+        }
+        switch (swapper.swap(classes)) {
+            case HotSwapper.Result.NothingToDo n ->
+                    log.info("compiled classes not loaded yet, nothing to swap: " + describe(classes));
+            case HotSwapper.Result.Swapped s -> {
+                log.info("hot-swapped " + s.classNames().size() + " class(es): " + s.classNames());
+                boolean recovered = false;
+                for (Object runner : RunnerRegistry.runners()) {
+                    recovered |= TamboUiBridge.clearErrorState(runner);
+                }
+                ui.notifySwap(s.classNames().size(), recovered);
+                repaintAll();
+            }
+            case HotSwapper.Result.NeedsRestart r -> requestRestart(r.reason());
+        }
+    }
+
+    static void repaintAll() {
+        for (Object runner : RunnerRegistry.runners()) {
+            try {
+                TamboUiBridge.repaint(runner);
+            } catch (Throwable t) {
+                log.info("repaint failed: " + t);
+            }
+        }
+    }
+
+    /**
+     * Restarts the application through the supervisor.
+     *
+     * @param reason logged reason
+     */
+    static void requestRestart(String reason) {
+        if (!RESTARTING.compareAndSet(false, true)) {
+            return;
+        }
+        log.info("restarting: " + reason);
+        try {
+            Files.writeString(config.session().resolve(SessionLayout.RESTART_MARKER), reason);
+        } catch (IOException e) {
+            log.info("could not write restart marker: " + e);
+        }
+        List<Object> runners = RunnerRegistry.runners();
+        for (Object runner : runners) {
+            try {
+                TamboUiBridge.quit(runner);
+            } catch (Throwable t) {
+                log.info("quit failed: " + t);
+            }
+        }
+        // Give the app a moment to leave its run loop and restore the terminal itself; then make
+        // sure the JVM goes away even if non-daemon threads keep it alive. Shutdown hooks (TamboUI's
+        // terminal cleanup, DevState) run either way.
+        Thread exit = new Thread(() -> {
+            try {
+                Thread.sleep(runners.isEmpty() ? 0 : 1_500);
+            } catch (InterruptedException ignored) {
+                // exit now
+            }
+            System.exit(0);
+        }, "tamboui-dev-restart");
+        exit.setDaemon(true);
+        exit.start();
+    }
+
+    private static String describe(List<FileChange> changes) {
+        List<String> names = changes.stream().limit(5).map(FileChange::unixPath).toList();
+        return changes.size() > 5 ? names + " and " + (changes.size() - 5) + " more" : names.toString();
+    }
+}

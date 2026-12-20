@@ -35,7 +35,7 @@
 
         <!-- Optional: only needed for DevState (state kept across restarts). -->
         <dependency>
-            <groupId>devtools.tamboui</groupId>
+            <groupId>cloud.mallya</groupId>
             <artifactId>tamboui-devtools</artifactId>
             <version>${tamboui-devtools.version}</version>
             <optional>true</optional>
@@ -46,7 +46,7 @@
         <plugins>
             <!-- The one entry needed for hot reload: run with `mvn tamboui-dev:run` -->
             <plugin>
-                <groupId>devtools.tamboui</groupId>
+                <groupId>cloud.mallya</groupId>
                 <artifactId>tamboui-devtools-maven-plugin</artifactId>
                 <version>${tamboui-devtools.version}</version>
                 <configuration>

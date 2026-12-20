@@ -40,7 +40,7 @@ state each time. This plugin replaces that loop.
 
    ```xml
    <plugin>
-       <groupId>devtools.tamboui</groupId>
+       <groupId>cloud.mallya</groupId>
        <artifactId>tamboui-devtools-maven-plugin</artifactId>
        <version>0.1.0-SNAPSHOT</version>
        <configuration>
@@ -87,7 +87,7 @@ To use `DevState`, add the runtime artifact (optional, it has no dependencies of
 
 ```xml
 <dependency>
-    <groupId>devtools.tamboui</groupId>
+    <groupId>cloud.mallya</groupId>
     <artifactId>tamboui-devtools</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <optional>true</optional>
@@ -146,7 +146,7 @@ repositories { mavenLocal(); mavenCentral() }
 
 val tambouiDev by configurations.creating
 dependencies {
-    tambouiDev("devtools.tamboui:tamboui-devtools:0.1.0-SNAPSHOT")
+    tambouiDev("cloud.mallya:tamboui-devtools:0.1.0-SNAPSHOT")
 }
 // plus the `tambouiDev` task from the example, with your main class
 ```
@@ -161,7 +161,7 @@ java @build/tamboui-dev.args  # run this in a terminal
 The supervisor is a plain Java program in the `tamboui-devtools` jar:
 
 ```bash
-java -cp tamboui-devtools-0.1.0-SNAPSHOT.jar devtools.tamboui.launcher.DevLauncher \
+java -cp tamboui-devtools-0.1.0-SNAPSHOT.jar cloud.mallya.tamboui.devtools.launcher.DevLauncher \
     --main com.example.App \
     --classes target/classes \
     --classpath "target/classes:$(cat cp.txt)" \
