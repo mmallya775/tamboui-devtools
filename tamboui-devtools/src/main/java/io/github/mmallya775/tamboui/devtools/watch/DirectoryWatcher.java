@@ -3,18 +3,22 @@ package io.github.mmallya775.tamboui.devtools.watch;
 import java.io.IOException;
 import java.nio.file.ClosedWatchServiceException;
 import java.nio.file.FileSystems;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
-import java.util.HashSet;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 /**
  * Watches directory trees and reports batches of real content changes.
@@ -39,7 +43,7 @@ public final class DirectoryWatcher implements AutoCloseable {
     private final Consumer<List<FileChange>> listener;
     private final Consumer<RuntimeException> onError;
     private final WatchService watchService;
-    private final Set<Path> registered = new HashSet<>();
+    private final Map<Path, WatchKey> registered = new HashMap<>();
     private final Thread thread;
     private final long fallbackScanMillis;
     private volatile boolean running = true;
@@ -119,7 +123,7 @@ public final class DirectoryWatcher implements AutoCloseable {
                 while (key != null) {
                     triggered = true;
                     key.pollEvents();
-                    key.reset();
+                    key.reset(); // false once the directory is gone; registerAll() drops it
                     key = watchService.poll(debounce.toMillis(), TimeUnit.MILLISECONDS);
                 }
                 if (!running) {
@@ -142,12 +146,32 @@ public final class DirectoryWatcher implements AutoCloseable {
     }
 
     private void registerAll() {
+        // A deleted directory's key is cancelled: forget it, so a directory created again at the
+        // same path is registered again instead of being left to the slow fallback scan.
+        registered.values().removeIf(key -> !key.isValid());
         for (Path root : roots) {
             if (!Files.isDirectory(root)) {
                 continue;
             }
-            try (Stream<Path> dirs = Files.walk(root)) {
-                dirs.filter(Files::isDirectory).forEach(this::register);
+            try {
+                Files.walkFileTree(
+                        root, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
+                            @Override
+                            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                                register(dir);
+                                return FileVisitResult.CONTINUE;
+                            }
+
+                            @Override
+                            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                                return FileVisitResult.CONTINUE;
+                            }
+
+                            @Override
+                            public FileVisitResult visitFileFailed(Path file, IOException e) {
+                                return FileVisitResult.CONTINUE; // retried on the next scan
+                            }
+                        });
             } catch (IOException | RuntimeException e) {
                 // retried on next scan
             }
@@ -155,16 +179,16 @@ public final class DirectoryWatcher implements AutoCloseable {
     }
 
     private void register(Path dir) {
-        if (registered.contains(dir)) {
+        if (registered.containsKey(dir)) {
             return;
         }
         try {
-            dir.register(
+            WatchKey key = dir.register(
                     watchService,
                     StandardWatchEventKinds.ENTRY_CREATE,
                     StandardWatchEventKinds.ENTRY_MODIFY,
                     StandardWatchEventKinds.ENTRY_DELETE);
-            registered.add(dir);
+            registered.put(dir, key);
         } catch (IOException e) {
             // directory vanished; the fallback scan still covers it
         }
