@@ -40,6 +40,18 @@ public final class RunnerRegistry {
         }
     }
 
+    /**
+     * Called by the instrumented {@code TuiRunner} constructor with the list it stores as its
+     * post-render processors (an unmodifiable copy), so the agent can add its badge to it later
+     * without writing the final field.
+     *
+     * @param processors the runner's list
+     * @return a thread-safe modifiable copy (the render loop reads it while the agent adds to it)
+     */
+    public static List<Object> modifiableProcessors(List<Object> processors) {
+        return processors == null ? null : new CopyOnWriteArrayList<>(processors);
+    }
+
     static void onRegister(Consumer<Object> listener) {
         LISTENERS.add(listener);
     }

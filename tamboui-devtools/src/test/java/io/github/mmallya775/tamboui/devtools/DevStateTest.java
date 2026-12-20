@@ -147,6 +147,7 @@ class DevStateTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_ERR) // replaces System.err for a moment
     void aValueThatCantBeSavedIsLoggedAndTheOthersAreStillSaved() throws Exception {
         System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
         DevState.retain("threaded", WithThread::new);

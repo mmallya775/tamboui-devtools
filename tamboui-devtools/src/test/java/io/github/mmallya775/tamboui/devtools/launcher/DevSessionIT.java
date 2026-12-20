@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -120,6 +121,8 @@ class DevSessionIT {
         session = null;
         String log = Files.readString(config.sessionDir().resolve(SessionLayout.LOG_FILE));
         assertTrue(log.contains("dev session finished"), log);
+        // A port file left behind would send later pokes to whatever listens on that port now.
+        assertFalse(Files.exists(config.sessionDir().resolve(SessionLayout.AGENT_PORT_FILE)), "stale agent.port");
     }
 
     private static String greeter(String body) {

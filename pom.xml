@@ -52,6 +52,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <tamboui.version>0.7.0</tamboui.version>
+        <!-- JVM options for tests that write final fields; set on JDK 26+ by a profile below -->
+        <test.finalFieldMutation></test.finalFieldMutation>
         <junit.version>6.1.3</junit.version>
         <maven.version>3.9.11</maven.version>
         <maven-plugin-tools.version>3.16.0</maven-plugin-tools.version>
@@ -242,6 +244,17 @@
     </build>
 
     <profiles>
+        <profile>
+            <!-- JDK 26+ (JEP 500): the state-restore tests write final fields by reflection, which
+                 the JVM otherwise reports on stderr; the supervisor passes the same to the app. -->
+            <id>final-field-mutation</id>
+            <activation>
+                <jdk>[26,)</jdk>
+            </activation>
+            <properties>
+                <test.finalFieldMutation>--enable-final-field-mutation=ALL-UNNAMED -Dtamboui.devtools.finalFieldMutation=true</test.finalFieldMutation>
+            </properties>
+        </profile>
         <!-- Everything Maven Central needs: sources and javadoc jars, GPG signatures, upload through
              the Central Portal. Normal builds don't need any of it; see RELEASING.md. -->
         <profile>

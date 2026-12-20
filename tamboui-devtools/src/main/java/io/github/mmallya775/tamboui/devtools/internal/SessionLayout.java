@@ -12,6 +12,13 @@ public final class SessionLayout {
     /** System property, set on the application JVM, pointing at the session directory. */
     public static final String SESSION_PROPERTY = "tamboui.devtools.session";
 
+    /**
+     * System property, set to {@code true} on the application JVM when reflection may write final
+     * fields there without a warning (JDK 26 and later, JEP 500: the supervisor passes
+     * {@code --enable-final-field-mutation=ALL-UNNAMED} with it).
+     */
+    public static final String FINAL_FIELD_MUTATION_PROPERTY = "tamboui.devtools.finalFieldMutation";
+
     /** Properties file written by the supervisor and read by the agent. */
     public static final String CONFIG_FILE = "session.properties";
 

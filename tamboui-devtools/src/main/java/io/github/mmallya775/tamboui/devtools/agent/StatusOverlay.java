@@ -36,6 +36,7 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
     private volatile String swapText;
     private volatile long swapUntil;
     private volatile String errorText;
+    private volatile boolean broken;
     private String statusText;
 
     private StatusOverlay(Path statusFile) {
@@ -61,8 +62,9 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
     }
 
     /**
-     * TuiRunner copies its post-render processors from the config into a private field. Append to
-     * that list, or replace it if it is immutable.
+     * TuiRunner copies its post-render processors from the config into a private final field, an
+     * unmodifiable list that the instrumented constructor replaces with a modifiable one. Append to
+     * it; if it is immutable anyway, replace it where writing final fields is allowed.
      */
     @SuppressWarnings("unchecked")
     private static void addProcessor(TuiRunner runner, PostRenderProcessor processor) throws Exception {
@@ -75,6 +77,10 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         try {
             processors.add(processor);
         } catch (UnsupportedOperationException | NullPointerException e) {
+            // Normally not reached: the instrumented constructor makes the list modifiable.
+            if (!FinalFields.mayWrite(field)) {
+                throw new IllegalStateException("the runner's post-render processors can't be changed", e);
+            }
             List<PostRenderProcessor> copy = new ArrayList<>(processors == null ? List.of() : processors);
             copy.add(processor);
             field.set(runner, copy);
@@ -91,13 +97,22 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         timer.schedule(DevAgent::repaintAll, SWAP_BADGE_MILLIS + 50, TimeUnit.MILLISECONDS);
     }
 
+    /** Runs on the app's render thread: nothing may be thrown from here into TamboUI. */
     @Override
     public void process(Frame frame) {
-        String error = errorText;
-        if (error != null) {
-            draw(frame, error, ERROR);
-        } else if (swapText != null && System.currentTimeMillis() < swapUntil) {
-            draw(frame, swapText, OK);
+        if (broken) {
+            return;
+        }
+        try {
+            String error = errorText;
+            if (error != null) {
+                draw(frame, error, ERROR);
+            } else if (swapText != null && System.currentTimeMillis() < swapUntil) {
+                draw(frame, swapText, OK);
+            }
+        } catch (LinkageError | RuntimeException e) {
+            broken = true;
+            LinkageProblems.report("status badge", e);
         }
     }
 

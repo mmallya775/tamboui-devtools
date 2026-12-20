@@ -7,7 +7,8 @@ import java.lang.reflect.Field;
 
 /**
  * The only agent class that links against TamboUI. It is loaded lazily, once a runner has
- * registered, so the agent itself runs fine in apps that never touch {@code TuiRunner}.
+ * registered, so the agent itself runs fine in apps that never touch {@code TuiRunner}. A TamboUI
+ * without a method used here ({@link LinkageError}) only costs that feature.
  */
 final class TamboUiBridge {
 
@@ -18,9 +19,13 @@ final class TamboUiBridge {
      * a redraw, whatever the app's event handler returns.
      */
     static void repaint(Object runnerObject) {
-        TuiRunner runner = (TuiRunner) runnerObject;
-        if (runner.isRunning()) {
-            runner.dispatch(resizeEvent(runner));
+        try {
+            TuiRunner runner = (TuiRunner) runnerObject;
+            if (runner.isRunning()) {
+                runner.dispatch(resizeEvent(runner));
+            }
+        } catch (LinkageError e) {
+            LinkageProblems.report("repaint after hot swap", e);
         }
     }
 
@@ -31,7 +36,7 @@ final class TamboUiBridge {
             Size size = runner.backend().size();
             width = size.width();
             height = size.height();
-        } catch (Exception ignored) {
+        } catch (Exception | LinkageError ignored) {
             // the size is informative only
         }
         return ResizeEvent.of(width, height);
@@ -58,15 +63,24 @@ final class TamboUiBridge {
             // which takes one more event before it sees the flag. That event is used up there
             // (redrawing an error that is gone), so feed it one: the repaint that follows then
             // reaches the normal loop instead of waiting for the next key press.
-            TuiRunner runner = (TuiRunner) runnerObject;
-            runner.dispatch(resizeEvent(runner));
+            try {
+                TuiRunner runner = (TuiRunner) runnerObject;
+                runner.dispatch(resizeEvent(runner));
+            } catch (LinkageError e) {
+                LinkageProblems.report("repaint after hot swap", e);
+            }
             return true;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             return false;
         }
     }
 
+    /** Without {@code quit()} the agent's exit timer still ends the app for a restart. */
     static void quit(Object runnerObject) {
-        ((TuiRunner) runnerObject).quit();
+        try {
+            ((TuiRunner) runnerObject).quit();
+        } catch (LinkageError e) {
+            LinkageProblems.report("quitting the runner", e);
+        }
     }
 }

@@ -51,7 +51,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <!-- as the dev supervisor does for the app, see DevState -->
-                    <argLine>--add-opens=java.base/java.io=ALL-UNNAMED</argLine>
+                    <argLine>--add-opens=java.base/java.io=ALL-UNNAMED ${test.finalFieldMutation}</argLine>
                 </configuration>
             </plugin>
             <plugin>

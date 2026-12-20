@@ -25,4 +25,18 @@ class WatchedClassesDirsTest {
         DevSession session = new DevSession(config, new PrintStream(OutputStream.nullOutputStream()));
         assertEquals(List.of(app.toString(), lib.toString()), session.watchedClassesDirs());
     }
+
+    @Test
+    void directoryHoldingTheSessionDirectoryIsNotWatched(@TempDir Path root) throws Exception {
+        // "-cp target/classes:." : the agent would see its own dev.log, port file and the
+        // supervisor's files change, take them for resources and restart the app in a loop.
+        Path app = Files.createDirectories(root.resolve("target/classes"));
+        DevConfig config = DevConfig.builder()
+                .mainClass("x.Main")
+                .classesDir(app)
+                .runtimeClasspath(List.of(app, root, root.resolve("target")))
+                .build();
+        DevSession session = new DevSession(config, new PrintStream(OutputStream.nullOutputStream()));
+        assertEquals(List.of(app.toString()), session.watchedClassesDirs());
+    }
 }

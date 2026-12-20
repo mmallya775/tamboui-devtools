@@ -78,6 +78,8 @@ public final class DevAgent {
                         .start(() -> requestRestart(reason)));
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
+        FinalFields.setLogger(log);
+        LinkageProblems.setLogger(log);
         AutoRestore.install(session, config.restoreState(), log);
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
 
@@ -87,7 +89,8 @@ public final class DevAgent {
                             "tamboui-dev-classes",
                             config.classesDirs(),
                             Duration.ofMillis(250),
-                            DevAgent::onClassesChanged)
+                            DevAgent::onClassesChanged,
+                            t -> log.info("handling changed classes failed: " + t))
                     .start();
         } catch (IOException e) {
             log.info("cannot watch " + config.classesDirs() + ": " + e);
@@ -175,7 +178,11 @@ public final class DevAgent {
                 log.info("hot-swapped " + s.classNames().size() + " class(es): " + s.classNames());
                 boolean recovered = false;
                 for (Object runner : RunnerRegistry.runners()) {
-                    recovered |= TamboUiBridge.clearErrorState(runner);
+                    try {
+                        recovered |= TamboUiBridge.clearErrorState(runner);
+                    } catch (Throwable t) { // the bridge itself may not link against this TamboUI
+                        log.info("leaving the error screen failed: " + t);
+                    }
                 }
                 ui.notifySwap(s.classNames().size(), recovered);
                 repaintAll();

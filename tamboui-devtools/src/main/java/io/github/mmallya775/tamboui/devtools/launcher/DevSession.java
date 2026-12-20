@@ -8,6 +8,8 @@ import io.github.mmallya775.tamboui.devtools.watch.IgnoredFiles;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -119,6 +121,8 @@ public final class DevSession {
                 // after the app exits) keeps a fix saved right as the app crashed from being lost.
                 relaunch.drainPermits();
                 exitCode = launch(agentJar);
+                // No agent listens there any more; a poke must not reach whatever takes the port next.
+                Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.AGENT_PORT_FILE));
                 if (Files.exists(restartMarker())) {
                     String reason = Files.readString(restartMarker()).strip();
                     log.info("restarting app (" + reason + ")");
@@ -248,6 +252,11 @@ public final class DevSession {
             args.add("--enable-native-access=ALL-UNNAMED");
         }
         args.addAll(JavaRuntime.hotSwapOptions(config.javaExecutable, config.jvmArgs));
+        // JDK 26+ warns on the terminal when state restore writes a final field (JEP 500).
+        args.addAll(JavaRuntime.finalFieldOptions(config.javaExecutable, config.jvmArgs));
+        if (JavaRuntime.finalFieldMutationAllowed(config.javaExecutable, config.jvmArgs)) {
+            args.add("-D" + SessionLayout.FINAL_FIELD_MUTATION_PROPERTY + "=true");
+        }
         args.addAll(config.jvmArgs);
         args.add("-classpath");
         args.add(String.join(
@@ -264,9 +273,27 @@ public final class DevSession {
         // Written atomically: a standby JVM may be reading it right now.
         Path file = config.sessionDir.resolve("jvm.args");
         Path tmp = config.sessionDir.resolve("jvm.args.tmp");
-        Files.writeString(tmp, out);
+        Files.writeString(tmp, out, argFileCharset(out, System.getProperty("sun.jnu.encoding")));
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         return file;
+    }
+
+    /**
+     * The java launcher passes the bytes of an argument file on as they are, and the JVM decodes
+     * them like the rest of its command line: in the platform's encoding for that (the ANSI code
+     * page on Windows), not in UTF-8. Content that encoding can't hold stays UTF-8, which is right
+     * on Linux and macOS and no worse elsewhere.
+     */
+    static Charset argFileCharset(CharSequence content, String commandLineEncoding) {
+        try {
+            Charset charset = Charset.forName(commandLineEncoding);
+            if (charset.newEncoder().canEncode(content)) {
+                return charset;
+            }
+        } catch (RuntimeException e) {
+            // unknown or missing: UTF-8
+        }
+        return StandardCharsets.UTF_8;
     }
 
     private void prepareSessionDir() throws IOException {
@@ -307,9 +334,16 @@ public final class DevSession {
         List<String> dirs = new ArrayList<>();
         dirs.add(config.classesDir.toString());
         for (Path entry : config.runtimeClasspath) {
-            if (Files.isDirectory(entry) && !entry.equals(config.classesDir)) {
-                dirs.add(entry.toString());
+            if (!Files.isDirectory(entry) || entry.equals(config.classesDir)) {
+                continue;
             }
+            if (config.sessionDir.startsWith(entry)) {
+                // The agent would take the session files (its own log) for changed resources and
+                // restart the app over and over.
+                log.info("not watching " + entry + " for changed classes: it holds the session directory");
+                continue;
+            }
+            dirs.add(entry.toString());
         }
         return dirs;
     }
@@ -432,8 +466,13 @@ public final class DevSession {
                 + (summary == null ? "" : summary.replace('\n', ' '))
                 + System.lineSeparator()
                 + report;
+        // The agent reads the file at any time: it must see the old or the new status, never an
+        // empty or half-written one (which hid an error badge, or showed a wrong one, for a moment).
+        Path file = config.sessionDir.resolve(SessionLayout.STATUS_FILE);
+        Path tmp = config.sessionDir.resolve(SessionLayout.STATUS_FILE + ".tmp");
         try {
-            Files.writeString(config.sessionDir.resolve(SessionLayout.STATUS_FILE), text);
+            Files.writeString(tmp, text);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             log.info("could not write status: " + e);
         }

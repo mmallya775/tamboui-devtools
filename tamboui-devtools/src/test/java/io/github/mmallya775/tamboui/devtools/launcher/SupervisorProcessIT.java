@@ -90,11 +90,19 @@ class SupervisorProcessIT {
                 }
             }
             """);
-        Thread.sleep(2_000);
+        // Wait until the supervisor saw the crash (a fixed wait failed on a busy machine before the
+        // app had even started), then give a wrong relaunch time to happen.
+        Path logFile = project.resolve("target/tamboui-dev").resolve(SessionLayout.LOG_FILE);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!(Files.exists(logFile) && Files.readString(logFile).contains("exited with code 3"))) {
+            if (System.nanoTime() > deadline) {
+                fail("crash not noticed: " + Files.readString(project.resolve("supervisor.out")));
+            }
+            Thread.sleep(50);
+        }
+        Thread.sleep(1_500);
         assertEquals(1, Files.readString(project.resolve("starts")).length(), "relaunched without a change");
         assertTrue(supervisor.isAlive(), "the session must wait for a fix");
-        String log = Files.readString(project.resolve("target/tamboui-dev").resolve(SessionLayout.LOG_FILE));
-        assertTrue(log.contains("exited with code 3"), log);
     }
 
     private static String app(String setup) {
