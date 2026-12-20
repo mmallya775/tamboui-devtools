@@ -113,8 +113,12 @@ final class StateCapture {
 
     private final IdentityHashMap<Object, Ref> ids = new IdentityHashMap<>();
     private final ArrayDeque<Node> pending = new ArrayDeque<>();
+    private final long deadline;
+    private int visited;
 
-    private StateCapture() {}
+    private StateCapture(long budgetNanos) {
+        this.deadline = System.nanoTime() + budgetNanos;
+    }
 
     /**
      * Captures everything reachable from the roots.
@@ -122,7 +126,17 @@ final class StateCapture {
      * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}
      */
     static StateCapture capture(List<?> roots) {
-        StateCapture c = new StateCapture();
+        return capture(roots, Long.MAX_VALUE / 2);
+    }
+
+    /**
+     * Captures everything reachable from the roots, giving up after the time budget.
+     *
+     * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}, or capturing it
+     *     takes longer than the budget
+     */
+    static StateCapture capture(List<?> roots, long budgetNanos) {
+        StateCapture c = new StateCapture(budgetNanos);
         for (Object root : roots) {
             c.snapshot.roots.add(c.value(root));
         }
@@ -163,6 +177,10 @@ final class StateCapture {
     }
 
     private Object value(Object o) {
+        if ((visited++ & 0xFFF) == 0 && System.nanoTime() - deadline > 0) {
+            throw new IllegalStateException("capturing the state took more than the time budget ("
+                    + snapshot.nodes.size() + " objects and " + visited + " values so far)");
+        }
         if (isLeaf(o)) {
             return o;
         }
