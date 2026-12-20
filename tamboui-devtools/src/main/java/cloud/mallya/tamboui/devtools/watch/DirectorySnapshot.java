@@ -15,7 +15,7 @@ import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
 /**
- * Content snapshot of a set of directory trees. Comparing two snapshots tells which files were
+ * Content snapshot of a set of directory trees, leaving out {@link IgnoredFiles editor noise}. Comparing two snapshots tells which files were
  * added, removed or really modified: a file rewritten with identical bytes (which compilers do all
  * the time) does not count as a change.
  */
@@ -64,7 +64,7 @@ public final class DirectorySnapshot {
                     files.forEach(file -> {
                         try {
                             BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
-                            if (!attrs.isRegularFile()) {
+                            if (!attrs.isRegularFile() || IgnoredFiles.isIgnored(file)) {
                                 return;
                             }
                             Path rel = root.relativize(file);

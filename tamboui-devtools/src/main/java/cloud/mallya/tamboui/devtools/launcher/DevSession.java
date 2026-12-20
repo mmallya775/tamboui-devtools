@@ -4,6 +4,7 @@ import cloud.mallya.tamboui.devtools.internal.DevLog;
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.watch.DirectoryWatcher;
 import cloud.mallya.tamboui.devtools.watch.FileChange;
+import cloud.mallya.tamboui.devtools.watch.IgnoredFiles;
 
 import java.io.File;
 import java.io.IOException;
@@ -179,6 +180,9 @@ public final class DevSession {
         Set<String> removed = new LinkedHashSet<>();
         boolean anyChange = false;
         for (FileChange change : changes) {
+            if (IgnoredFiles.isIgnored(change.relative())) {
+                continue;
+            }
             if (config.sourceDirs.contains(change.root())) {
                 if (!change.hasExtension(".java")) {
                     continue;
