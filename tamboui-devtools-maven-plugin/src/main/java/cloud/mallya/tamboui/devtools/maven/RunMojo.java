@@ -88,15 +88,21 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.fastStartup", defaultValue = "true")
     private boolean fastStartup;
 
-    /** javac {@code --release} for recompiled sources. */
-    @Parameter(property = "tamboui.release", defaultValue = "${maven.compiler.release}")
+    /**
+     * javac {@code --release} for recompiled sources. Defaults to what maven-compiler-plugin uses
+     * (its configuration or the {@code maven.compiler.release} property).
+     */
+    @Parameter(property = "tamboui.release")
     private String release;
 
     /** Source encoding for recompiled sources. */
     @Parameter(defaultValue = "${project.build.sourceEncoding}")
     private String encoding;
 
-    /** Extra javac options for recompiled sources (e.g. {@code -parameters}). */
+    /**
+     * Extra javac options for recompiled sources, on top of those taken from maven-compiler-plugin
+     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release).
+     */
     @Parameter
     private List<String> compilerArgs = new ArrayList<>();
 
@@ -141,6 +147,14 @@ public class RunMojo extends AbstractMojo {
         List<String> jvm = new ArrayList<>(jvmArguments);
         jvm.addAll(split(commandlineJvmArgs));
 
+        CompilerSettings compiler = CompilerSettings.from(
+                project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
+        List<String> javacArgs = new ArrayList<>(compiler.javacArgs());
+        javacArgs.addAll(compilerArgs);
+        if (compiler.enablePreview() && !jvm.contains("--enable-preview")) {
+            jvm.add("--enable-preview"); // classes compiled with preview features need it to load
+        }
+
         DevConfig.Builder config;
         try {
             config = DevConfig.builder()
@@ -152,9 +166,9 @@ public class RunMojo extends AbstractMojo {
                     .classesDir(classes)
                     .sourceDirs(sources)
                     .resourceDirs(resources)
-                    .release(release)
+                    .release(release != null && !release.isBlank() ? release : compiler.release())
                     .encoding(encoding)
-                    .compilerArgs(compilerArgs)
+                    .compilerArgs(javacArgs)
                     .workingDir(workingDirectory.toPath())
                     .sessionDir(sessionDirectory.toPath())
                     .environment(environmentVariables)
