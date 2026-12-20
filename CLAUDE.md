@@ -21,6 +21,7 @@ python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-a
 python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
+python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -84,6 +85,7 @@ tools/tty_smoke_test.py               pseudo-terminal end-to-end test
 tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
+tools/compat_matrix.py                tests against other TamboUI versions
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
