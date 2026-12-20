@@ -4,6 +4,8 @@ The [README](../README.md) covers the basics. This guide has the details.
 
 - [Installation](#installation)
 - [Daily workflow](#daily-workflow)
+- [One-click start from IntelliJ](#one-click-start-from-intellij)
+- [Why a Maven goal and not just a dependency?](#why-a-maven-goal-and-not-just-a-dependency)
 - [What is hot-swapped and what restarts](#what-is-hot-swapped-and-what-restarts)
 - [Keeping state: `DevState`](#keeping-state-devstate)
 - [Configuration](#configuration)
@@ -53,6 +55,37 @@ on yours:
 While the app runs, all DevTools messages go to `target/tamboui-dev/dev.log`, because the
 terminal belongs to your app. To watch them, run `tail -f target/tamboui-dev/dev.log` in a
 second terminal.
+
+## One-click start from IntelliJ
+
+IntelliJ's Java *Application* and *Maven* run configurations show output in a console that isn't a
+terminal, so TamboUI can't draw there. A *Shell Script* run configuration can run in IntelliJ's
+terminal instead:
+
+1. *Run › Edit Configurations… › + › Shell Script*
+2. *Execute*: **Script text**, with the text `mvn tamboui-dev:run`
+3. *Working directory*: your project
+4. Tick **Execute in the terminal**
+
+The Run button (or Shift+F10) now opens the dev session in a terminal tab.
+
+## Why a Maven goal and not just a dependency?
+
+Spring Boot DevTools only needs a dependency because Spring owns your `main` method
+(`SpringApplication.run`), and it can restart the app inside the same JVM. A TamboUI app has
+neither of those:
+
+- **It needs a real terminal.** IDE run consoles aren't terminals, so the app has to be started
+  from a terminal either way. `mvn tamboui-dev:run` replaces the `mvn compile exec:java` you would
+  type there anyway.
+- **Restarts need a process that outlives the app.** Structural changes can only be applied by
+  starting a new JVM. Something outside the app has to do that and hand it the terminal again:
+  that is the supervisor the goal runs.
+- **Hot swap needs an agent from the start.** Attaching one to a running JVM later prints warnings
+  on current JDKs and will be disabled by default in future ones.
+
+A dependency-only mode could only hot-swap method bodies, with no restarts or compile-error
+badge, so the goal is the supported way.
 
 ## What is hot-swapped and what restarts
 
@@ -197,6 +230,7 @@ Run it without arguments to list every option.
 | A change shows up only after a restart | Expected for structural changes; see the table above. Code already running in a loop picks up the change only when the method is called again. |
 | F-keys or other keys don't reach the app | Your terminal or tmux may be taking them. |
 | Changed `pom.xml` or dependencies | Stop the session and start it again. |
+| Reloads feel slow | Typical times are ~0.1 s from save to screen for a hot swap and ~0.5 s for a restart. Check `dev.log`: "compiled … in N ms" shows the compile time. |
 | Want structural changes swapped too | Not tested: a JVM with enhanced class redefinition (JetBrains Runtime with `-XX:+AllowEnhancedClassRedefinition`) may swap them. Set `tamboui.java` to that JVM and add the flag to `jvmArguments`. |
 
 ## How it works
@@ -208,10 +242,12 @@ Run it without arguments to list every option.
            │      APIs or constants) and publishes them to target/classes only if all compile
            │    • copies changed resources into target/classes
            │    • writes target/tamboui-dev/compile.status and dev.log
+           │    • pokes the agent over a loopback socket right after publishing
            │    • starts the app, and starts it again when asked to
            │
            └─ app JVM (inherits the TTY)   java -javaagent:tamboui-devtools.jar …
-                • the agent watches the classes folders
+                • the agent scans the classes folders when poked, and also watches them
+                  (for IDE builds)
                 • changed classes → Instrumentation.redefineClasses → repaint
                 • refused (structural change) or resource changed →
                     restart marker, TuiRunner.quit(), exit → supervisor relaunches

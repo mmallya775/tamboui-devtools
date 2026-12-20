@@ -1,8 +1,8 @@
 # TamboUI DevTools
 
 Hot reload for [TamboUI](https://github.com/tamboui/tamboui) terminal apps, in the spirit of
-Spring Boot DevTools: edit your code, save, and the running app updates in under a second,
-**without losing its state**.
+Spring Boot DevTools: edit your code, save, and the running app updates in about a tenth of a
+second, **without losing its state**.
 
 ## Quick start
 
@@ -27,6 +27,8 @@ mvn tamboui-dev:run
 ```
 
 **3. Edit and save.** Quit the app as usual to end the session.
+
+Prefer a Run button? See [one-click start from IntelliJ](docs/guide.md#one-click-start-from-intellij).
 
 > Until the plugin is on Maven Central, run `mvn install` in this repository once to put it in
 > your local Maven repository.

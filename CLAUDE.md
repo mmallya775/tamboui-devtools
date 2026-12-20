@@ -67,7 +67,9 @@ docs/guide.md                         user guide
      plus a name match in the source text, because inlined constants leave no reference behind.
    - Only if the whole batch compiles are the classes *moved* into the classes directory.
 3. The supervisor writes `compile.status` (`OK` or `ERROR` + summary) for the badge.
-4. The agent's watcher sees changed `.class` files and calls `HotSwapper`.
+4. The supervisor pokes the agent (`AgentPoke` → `PokeServer`, loopback socket, port in
+   `agent.port`). The agent rescans at once and calls `HotSwapper`. Its own file watcher
+   (250 ms quiet period) only matters for classes written by others, such as IDE builds.
    - **Swapped:** leave TamboUI's error screen, show the badge, dispatch a `ResizeEvent` to every
      `TuiRunner`. A resize is the one event that always repaints.
    - **Refused, or a resource changed:** write `restart.requested`, call `TuiRunner.quit()`,
@@ -100,6 +102,10 @@ docs/guide.md                         user guide
   kinds of editor or tool noise to `IgnoredFiles`.
 - **Hot swap is limited to method bodies on standard HotSpot.** Anything that needs more must go
   through the restart path, not try to work around the JVM.
+- **Keep reloads fast.** Hot swap takes ~0.1 s and a restart ~0.5 s from save to screen. Measure
+  before and after anything on that path. Don't leave threads blocked in native I/O at exit: on
+  JDK 25 that alone adds ~300 ms to every restart, which is why the agent closes its watch
+  service and socket in a shutdown hook.
 - `DevState` must stay a no-op outside dev mode (no session property → return
   `initial.get()`), because users keep it in production code.
 
