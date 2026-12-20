@@ -72,7 +72,8 @@ times, then change a title in `View.java` and save.
 | A class not loaded yet, or a brand-new class | loaded fresh when first used | kept |
 | Added or removed fields or methods, signatures, records, enums, supertypes | restart | kept via `DevState` |
 | Resources (`src/main/resources`) | copied, then restart | kept via `DevState` |
-| A compile error | nothing; the badge shows the error and the app keeps running | kept |
+| A `static final` constant, or a method signature used elsewhere | the files using it are recompiled too, then hot swap or restart | kept |
+| A compile error | nothing; the badge shows the error (until *that* file compiles) and the app keeps running | kept |
 | The app crashes or exits with an error | waits for your next good change, then starts it again | kept via `DevState` |
 
 The JVM's standard hot swap can only replace method bodies. Two side effects of that: static
@@ -175,7 +176,9 @@ Run it with no arguments to see every option.
 ```
  terminal ─┬─ supervisor (Maven JVM or DevLauncher)
            │    • watches src/main/java + src/main/resources
-           │    • compiles changed .java files in-process (javax.tools) into target/classes
+           │    • compiles changed .java files in-process (javax.tools), plus the files that
+           │      depend on them when their API or constants changed, then publishes the
+           │      result to target/classes only if the whole batch compiled
            │    • copies changed resources into target/classes
            │    • writes target/tamboui-dev/compile.status and dev.log
            │    • starts the app, and starts it again when asked to
