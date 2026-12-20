@@ -79,6 +79,9 @@ public final class DevSession {
             int exitCode;
             while (true) {
                 Files.deleteIfExists(restartMarker());
+                // Only changes made after this launch may trigger the next one; draining here (not
+                // after the app exits) keeps a fix saved right as the app crashed from being lost.
+                relaunch.drainPermits();
                 exitCode = launch(agentJar);
                 if (Files.exists(restartMarker())) {
                     String reason = Files.readString(restartMarker()).strip();
@@ -91,7 +94,6 @@ public final class DevSession {
                 }
                 log.info("app exited with code " + exitCode
                         + ". Save a change to restart it, or press Ctrl+C to stop the dev session.");
-                relaunch.drainPermits();
                 relaunch.acquire();
             }
             return exitCode;
