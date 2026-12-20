@@ -39,6 +39,9 @@ import org.eclipse.aether.resolution.DependencyResolutionException;
 @Execute(phase = LifecyclePhase.PROCESS_CLASSES)
 public class RunMojo extends AbstractMojo {
 
+    /** Project context key: the module as its forked build left it (see {@link #execute()}). */
+    private static final String BUILT_PROJECT = RunMojo.class.getName() + ".builtProject";
+
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;
 
@@ -162,6 +165,10 @@ public class RunMojo extends AbstractMojo {
             return;
         }
         MavenProject built = executedProject != null ? executedProject : project;
+        // The app module's run reads the source and resource roots of the library modules (-am)
+        // from their MavenProject, which lacks what their forked build added (build-helper's
+        // add-source): hand those over through the project.
+        project.setContextValue(BUILT_PROJECT, built);
         Path classes = Path.of(built.getBuild().getOutputDirectory());
         String main = resolveMainClass(classes);
         if (main == null) {
@@ -268,10 +275,11 @@ public class RunMojo extends AbstractMojo {
             if (!runtime.contains(classes)) {
                 continue;
             }
-            List<Path> sources = sourceRoots(other);
+            MavenProject otherBuilt = other.getContextValue(BUILT_PROJECT) instanceof MavenProject b ? b : other;
+            List<Path> sources = sourceRoots(otherBuilt);
             if (!sources.isEmpty()) {
                 // Filtered resources are left out, as the app module's are.
-                config.module(sources, ResourceRoots.watchable(other.getResources(), getLog()::warn), classes);
+                config.module(sources, ResourceRoots.watchable(otherBuilt.getResources(), getLog()::warn), classes);
                 getLog().info("Also compiling sources of " + other.getArtifactId() + " on save");
             }
         }

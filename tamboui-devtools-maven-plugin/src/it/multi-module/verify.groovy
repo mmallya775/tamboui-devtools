@@ -9,3 +9,5 @@ def libResources = new File(basedir, 'lib/src/main/resources').canonicalPath
 assert log.contains("Resources in ${libResources} are filtered")
 def watching = new File(basedir, 'app/target/tamboui-dev/dev.log').readLines().find { it.contains('watching') }
 assert watching != null && !watching.contains(libResources) : watching
+// A source root the library's build adds (build-helper) is compiled on save as well.
+assert watching.contains(new File(basedir, 'lib/src/extra/java').canonicalPath) : watching
