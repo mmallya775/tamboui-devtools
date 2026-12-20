@@ -104,11 +104,23 @@ final class IncrementalBuild {
      *                directory right away
      */
     synchronized Outcome build(List<Path> saved, List<Path> deleted) throws IOException {
+        Set<Path> batch = new LinkedHashSet<>(saved);
+        try {
+            return build(batch, deleted);
+        } catch (IOException | RuntimeException | Error e) {
+            // Nothing was compiled, or not published: keep the batch for the next build, as after
+            // a compile error. Otherwise a file saved once would stay unapplied until saved again.
+            failed.addAll(batch);
+            throw e;
+        }
+    }
+
+    /** @param batch the saved sources; what else gets compiled is added to it */
+    private Outcome build(Set<Path> batch, List<Path> deleted) throws IOException {
         Set<String> removed = new LinkedHashSet<>();
         for (Path source : deleted) {
             removed.addAll(deleteClassesOf(source));
         }
-        Set<Path> batch = new LinkedHashSet<>(saved);
         failed.removeIf(p -> !Files.isRegularFile(p));
         batch.addAll(failed);
         if (!removed.isEmpty()) {

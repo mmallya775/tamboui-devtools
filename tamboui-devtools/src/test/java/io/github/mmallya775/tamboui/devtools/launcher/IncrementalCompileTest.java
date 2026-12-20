@@ -205,6 +205,31 @@ class IncrementalCompileTest {
     }
 
     @Test
+    void savedFileIsCompiledLaterWhenTheBuildFailedBeforeJavacRan() throws Exception {
+        write("p/A.java", "package p; public class A { public static int v() { return 1; } }");
+        write("p/B.java", "package p; public class B { }");
+        save("p/A.java", "p/B.java");
+
+        // The staging directory can't be cleaned: the build fails before javac runs.
+        Path locked = Files.createDirectories(project.resolve("session/staging/locked"));
+        Files.writeString(locked.resolve("f"), "x");
+        Files.setPosixFilePermissions(locked, java.util.Set.of());
+        try {
+            write("p/A.java", "package p; public class A { public static int v() { return 2; } }");
+            save("p/A.java");
+            assertTrue(status().startsWith("ERROR"), status());
+        } finally {
+            Files.setPosixFilePermissions(locked, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+
+        // The next save, of another file, must bring A's change along: A was saved only once.
+        write("p/B.java", "package p; public class B { int b; }");
+        save("p/B.java");
+        assertTrue(status().startsWith("OK"), status());
+        assertEquals(2, call("p.A", "v"), "the change to A was lost");
+    }
+
+    @Test
     void unreadablePublishedVersionOfASavedClassCountsAsChanged() throws Exception {
         write("p/Theme.java", "package p; public class Theme { public static final String TITLE = \"old\"; }");
         write("p/View.java", "package p; public class View { public static String title() { return Theme.TITLE; } }");
