@@ -19,9 +19,12 @@ final class TamboUiBridge {
      */
     static void repaint(Object runnerObject) {
         TuiRunner runner = (TuiRunner) runnerObject;
-        if (!runner.isRunning()) {
-            return;
+        if (runner.isRunning()) {
+            runner.dispatch(resizeEvent(runner));
         }
+    }
+
+    private static ResizeEvent resizeEvent(TuiRunner runner) {
         int width = 0;
         int height = 0;
         try {
@@ -31,12 +34,12 @@ final class TamboUiBridge {
         } catch (Exception ignored) {
             // the size is informative only
         }
-        runner.dispatch(ResizeEvent.of(width, height));
+        return ResizeEvent.of(width, height);
     }
 
     /**
      * Leaves the error screen TamboUI shows after an exception in render code, so that hot-swapping
-     * the fix brings the app straight back.
+     * the fix brings the app straight back. Call {@link #repaint} afterwards.
      *
      * @return whether the runner was showing an error
      */
@@ -51,6 +54,12 @@ final class TamboUiBridge {
             lastError.setAccessible(true);
             lastError.set(runnerObject, null);
             inError.setBoolean(runnerObject, false);
+            // The run loop is most likely blocked waiting for an event inside its error-screen loop,
+            // which takes one more event before it sees the flag. That event is used up there
+            // (redrawing an error that is gone), so feed it one: the repaint that follows then
+            // reaches the normal loop instead of waiting for the next key press.
+            TuiRunner runner = (TuiRunner) runnerObject;
+            runner.dispatch(resizeEvent(runner));
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
             return false;

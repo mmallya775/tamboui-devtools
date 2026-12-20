@@ -7,6 +7,7 @@ The [README](../README.md) covers the basics. This guide has the details.
 - [One-click start from IntelliJ](#one-click-start-from-intellij)
 - [Why a Maven goal and not just a dependency?](#why-a-maven-goal-and-not-just-a-dependency)
 - [What is hot-swapped and what restarts](#what-is-hot-swapped-and-what-restarts)
+- [What state survives a hot swap](#what-state-survives-a-hot-swap)
 - [Keeping state: `DevState`](#keeping-state-devstate)
 - [Configuration](#configuration)
 - [Compiler settings](#compiler-settings)
@@ -111,6 +112,46 @@ consequences:
 
 Temporary files that editors create (Vim swap files, Emacs lock files, IntelliJ safe-write files,
 backups, `.DS_Store`) are ignored.
+
+## What state survives a hot swap
+
+A hot swap replaces code, not objects: every object your app holds stays as it is. Checked in a
+real terminal by `tools/tty_state_test.py` on [`examples/stateful-app`](../examples/stateful-app)
+and [`examples/toolkit-app`](../examples/toolkit-app), after editing labels, colours, border types,
+layout constraints and (Toolkit) wrapping elements in a panel:
+
+| State | Survives a hot swap? |
+|---|---|
+| `ListState`, `TableState`, `TabsState`: selection and scroll offset | yes, the same rows stay on screen |
+| Your own fields: a scroll offset, a counter, a model | yes |
+| Toolkit `TextInputState`: typed text and cursor | yes |
+| Toolkit focus | yes, if the focusable elements have an explicit `id(...)` |
+| Toolkit `ListElement` selection and scroll | yes, if your app keeps the same `ListElement` instance |
+| The error screen after render code threw | left at once when the fix is swapped in |
+| Anything, after a restart | only what you keep with [`DevState`](#keeping-state-devstate) |
+
+The repaint after a swap reaches the render code only: your event handler never sees it, so it
+can't reset anything. A scroll offset can still move legitimately when an edit changes the
+viewport, for example a list made shorter so that the selected row would fall outside it.
+
+What to watch for:
+
+- **Configure in render code, not in constructors.** Field initializers and constructors don't run
+  again after a swap, so an edited value there only shows after a restart (or never, for objects
+  that already exist). Build widgets and set titles, colours and layout in the method that renders
+  a frame.
+- **Toolkit keeps almost nothing for you.** `ToolkitRunner` rebuilds the element tree on every
+  frame and only remembers the id of the focused element. Text inputs keep their text in a
+  `TextInputState` you pass in. A `ListElement` (TamboUI 0.7) keeps its selection and scroll offset
+  inside itself, so a list created anew in `render()` starts at the top on every frame. Keep the
+  list in a field, give it an id there, and call its setters (`items`, `title`, colours) in
+  `render()`: they can be called again on every frame. Without an explicit id, a focusable element
+  gets a new generated id each time it is created, and the focus jumps back to the first element.
+  See [`ToolkitDemo`](../examples/toolkit-app/src/main/java/com/example/toolkit/ToolkitDemo.java).
+- **Structural edits restart.** Adding a field, as in the last step of the test, starts the app
+  again: selections, offsets, typed text and focus are back at their initial values unless you
+  keep them with `DevState`. Widget state classes such as `ListState` aren't `Serializable`; keep
+  the plain values (selected index, offset) in your retained state and copy them back.
 
 ## Keeping state: `DevState`
 

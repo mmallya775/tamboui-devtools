@@ -58,6 +58,8 @@ Outside dev mode this simply returns `new AppState()`, so it's safe to leave in 
 - [User guide](docs/guide.md): all options, `DevState` in detail, IntelliJ tips, multi-module
   projects, Gradle, troubleshooting and how it works.
 - [examples/counter-app](examples/counter-app): a small app to try it on.
+  [stateful-app](examples/stateful-app) and [toolkit-app](examples/toolkit-app) show scroll
+  positions, selections, focus and typed text surviving reloads.
 - [CLAUDE.md](CLAUDE.md): architecture and guidelines for contributors (people and AI assistants).
 
 Requires JDK 25 and TamboUI 0.7.0 or newer.
