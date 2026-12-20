@@ -114,12 +114,17 @@ public final class DevAgent {
      * restore the terminal.
      */
     private static void exitWithSupervisor() {
-        ProcessHandle.current()
-                .parent()
-                .ifPresent(supervisor -> supervisor.onExit().thenRun(() -> {
-                    log.info("supervisor exited, stopping the app");
-                    System.exit(1);
-                }));
+        // Set up on its own thread: loading the process API in premain would delay every start.
+        Thread thread = new Thread(
+                () -> ProcessHandle.current()
+                        .parent()
+                        .ifPresent(supervisor -> supervisor.onExit().thenRun(() -> {
+                            log.info("supervisor exited, stopping the app");
+                            System.exit(1);
+                        })),
+                "tamboui-dev-parent-watch");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     static void runnerStarted(Object runner) {
