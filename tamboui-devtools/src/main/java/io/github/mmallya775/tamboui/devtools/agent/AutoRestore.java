@@ -28,7 +28,17 @@ import java.util.List;
  */
 public final class AutoRestore {
 
-    private static final int MAGIC = 0x54_44_53_31; // "TDS1"
+    /** File format version: a file of another version is ignored. */
+    private static final int MAGIC = 0x54_44_53_32; // "TDS2"
+
+    /**
+     * Time one capture may take. The capture before the first frame delays the app's start, and the
+     * one in the shutdown hook delays the restart, so a state that takes longer (a huge list, a big
+     * array) is not kept at all.
+     */
+    static final long DEFAULT_BUDGET_NANOS = 250_000_000L;
+
+    static volatile long captureBudgetNanos = DEFAULT_BUDGET_NANOS;
 
     private static volatile boolean enabled;
     private static Path session;
@@ -39,17 +49,23 @@ public final class AutoRestore {
 
     private static List<Saved> previous;
 
+    /** A run call; {@code base} is null when its state could not be captured (then it is not kept). */
     private record Entry(List<Object> roots, StateSnapshot base) {}
 
+    /** What is saved per run call; {@code last} is null when its state was not kept. */
     record Saved(StateSnapshot base, StateSnapshot last) {}
 
     private AutoRestore() {}
 
-    static synchronized void install(Path sessionDir, boolean on, AgentLogger logger) {
+    static void install(Path sessionDir, boolean on, AgentLogger logger) {
+        install(sessionDir, on, logger, true);
+    }
+
+    static synchronized void install(Path sessionDir, boolean on, AgentLogger logger, boolean shutdownHook) {
         session = sessionDir;
         log = logger;
         enabled = on;
-        if (on) {
+        if (on && shutdownHook) {
             Runtime.getRuntime().addShutdownHook(new Thread(AutoRestore::saveIfRestarting, "tamboui-dev-state"));
         }
     }
@@ -69,11 +85,19 @@ public final class AutoRestore {
             try {
                 long start = System.nanoTime();
                 List<Object> roots = Arrays.asList(handler, renderer);
-                StateCapture now = StateCapture.capture(roots);
                 int index = ENTRIES.size();
+                StateCapture now;
+                try {
+                    now = StateCapture.capture(roots, captureBudgetNanos);
+                } catch (IllegalStateException e) {
+                    // Keep the run calls aligned with the next run's, but never capture this one again.
+                    ENTRIES.add(new Entry(roots, null));
+                    log.info(tooLarge(e));
+                    return;
+                }
                 ENTRIES.add(new Entry(roots, now.snapshot));
                 List<Saved> saved = previous();
-                if (index >= saved.size()) {
+                if (index >= saved.size() || saved.get(index).last() == null) {
                     return;
                 }
                 Saved s = saved.get(index);
@@ -85,6 +109,11 @@ public final class AutoRestore {
                 log.info("state not restored: " + t);
             }
         }
+    }
+
+    private static String tooLarge(IllegalStateException e) {
+        return "app state not kept across restarts: " + e.getMessage()
+                + "; mark fields holding large data transient to leave them out";
     }
 
     private static ClassLoader loaderOf(Object... objects) {
@@ -134,7 +163,15 @@ public final class AutoRestore {
                 long start = System.nanoTime();
                 List<Saved> saved = new ArrayList<>();
                 for (Entry e : ENTRIES) {
-                    saved.add(new Saved(e.base(), StateCapture.capture(e.roots()).snapshot));
+                    StateSnapshot last = null;
+                    if (e.base() != null) {
+                        try {
+                            last = StateCapture.capture(e.roots(), captureBudgetNanos).snapshot;
+                        } catch (IllegalStateException tooLarge) {
+                            log.info(tooLarge(tooLarge));
+                        }
+                    }
+                    saved.add(new Saved(e.base(), last));
                 }
                 write(session.resolve(SessionLayout.APP_STATE_FILE), saved);
                 log.info("saved app state for the restart (" + (System.nanoTime() - start) / 1_000_000 + " ms)");
@@ -154,7 +191,10 @@ public final class AutoRestore {
                 if (s.base() != null) {
                     s.base().write(out);
                 }
-                s.last().write(out);
+                out.writeBoolean(s.last() != null);
+                if (s.last() != null) {
+                    s.last().write(out);
+                }
             }
         }
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -163,13 +203,14 @@ public final class AutoRestore {
     static List<Saved> read(Path file) throws IOException {
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
             if (in.readInt() != MAGIC) {
-                throw new IOException("not a state file");
+                throw new IOException("not a state file of this DevTools version");
             }
             int count = in.readInt();
             List<Saved> saved = new ArrayList<>();
             for (int i = 0; i < count; i++) {
                 StateSnapshot base = in.readBoolean() ? StateSnapshot.read(in) : null;
-                saved.add(new Saved(base, StateSnapshot.read(in)));
+                StateSnapshot last = in.readBoolean() ? StateSnapshot.read(in) : null;
+                saved.add(new Saved(base, last));
             }
             return saved;
         }

@@ -92,6 +92,28 @@ final class StateCapture {
             "java.lang.StringBuilder",
             "java.lang.StringBuffer");
 
+    /**
+     * Whether a class may appear in the serialized bytes of a {@link Kind#VALUE} node: the value
+     * classes themselves, and what their serial forms contain.
+     */
+    static boolean isValueClass(Class<?> type) {
+        while (type.isArray()) {
+            type = type.getComponentType();
+        }
+        if (type.isPrimitive()) {
+            return true;
+        }
+        if (!isJdk(type)) {
+            return false;
+        }
+        String name = type.getName();
+        return name.startsWith("java.time.")
+                || JDK_VALUES.contains(name)
+                || name.equals("java.lang.Number")
+                || name.equals("java.lang.Enum")
+                || name.equals("java.lang.String");
+    }
+
     private static final ClassValue<Kind> KINDS = new ClassValue<>() {
         @Override
         protected Kind computeValue(Class<?> type) {
@@ -113,8 +135,12 @@ final class StateCapture {
 
     private final IdentityHashMap<Object, Ref> ids = new IdentityHashMap<>();
     private final ArrayDeque<Node> pending = new ArrayDeque<>();
+    private final long deadline;
+    private int visited;
 
-    private StateCapture() {}
+    private StateCapture(long budgetNanos) {
+        this.deadline = System.nanoTime() + budgetNanos;
+    }
 
     /**
      * Captures everything reachable from the roots.
@@ -122,7 +148,17 @@ final class StateCapture {
      * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}
      */
     static StateCapture capture(List<?> roots) {
-        StateCapture c = new StateCapture();
+        return capture(roots, Long.MAX_VALUE / 2);
+    }
+
+    /**
+     * Captures everything reachable from the roots, giving up after the time budget.
+     *
+     * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}, or capturing it
+     *     takes longer than the budget
+     */
+    static StateCapture capture(List<?> roots, long budgetNanos) {
+        StateCapture c = new StateCapture(budgetNanos);
         for (Object root : roots) {
             c.snapshot.roots.add(c.value(root));
         }
@@ -163,6 +199,10 @@ final class StateCapture {
     }
 
     private Object value(Object o) {
+        if ((visited++ & 0xFFF) == 0 && System.nanoTime() - deadline > 0) {
+            throw new IllegalStateException("capturing the state took more than the time budget ("
+                    + snapshot.nodes.size() + " objects and " + visited + " values so far)");
+        }
         if (isLeaf(o)) {
             return o;
         }
@@ -203,11 +243,13 @@ final class StateCapture {
                     }
                 }
                 case LIST, SET -> {
+                    markComparator(n, o);
                     for (Object item : ((Collection<?>) o).toArray()) {
                         n.items.add(value(item));
                     }
                 }
                 case MAP -> {
+                    markComparator(n, o);
                     for (Map.Entry<?, ?> e : new ArrayList<>(((Map<?, ?>) o).entrySet())) {
                         n.items.add(value(e.getKey()));
                         n.items.add(value(e.getValue()));
@@ -226,6 +268,22 @@ final class StateCapture {
             n.fields.clear();
             n.items.clear();
             n.bytes = null;
+        }
+    }
+
+    /** Field name marking a sorted collection with its own comparator, which can't be recreated. */
+    static final String COMPARATOR = "comparator";
+
+    private static void markComparator(Node n, Object collection) {
+        Object comparator = switch (collection) {
+            case java.util.SortedMap<?, ?> m -> m.comparator();
+            case java.util.SortedSet<?> set -> set.comparator();
+            case java.util.PriorityQueue<?> q -> q.comparator();
+            case java.util.concurrent.PriorityBlockingQueue<?> q -> q.comparator();
+            default -> null;
+        };
+        if (comparator != null) {
+            n.fields.put(COMPARATOR, Boolean.TRUE);
         }
     }
 

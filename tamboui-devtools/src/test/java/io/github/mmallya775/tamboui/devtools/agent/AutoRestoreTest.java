@@ -1,0 +1,96 @@
+package io.github.mmallya775.tamboui.devtools.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** {@link AutoRestore} within one JVM: each "run" is a reset followed by the app's run calls. */
+class AutoRestoreTest {
+
+    static class Inbox {
+        int unread;
+    }
+
+    static class Editor {
+        String text = "";
+    }
+
+    @TempDir
+    Path session;
+
+    private final List<String> log = new ArrayList<>();
+
+    @AfterEach
+    void tearDown() {
+        AutoRestore.reset();
+        AutoRestore.captureBudgetNanos = AutoRestore.DEFAULT_BUDGET_NANOS;
+    }
+
+    private void newRun() {
+        AutoRestore.reset();
+        AutoRestore.install(session, true, log::add, false);
+    }
+
+    private void restart() throws Exception {
+        Files.createFile(session.resolve(SessionLayout.RESTART_MARKER));
+        AutoRestore.saveIfRestarting();
+        Files.delete(session.resolve(SessionLayout.RESTART_MARKER));
+    }
+
+    @Test
+    void restoresEachRunCallFromTheSameCallOfThePreviousRun() throws Exception {
+        newRun();
+        Inbox inbox = new Inbox();
+        Editor editor = new Editor();
+        AutoRestore.runStarting(null, inbox, null);
+        AutoRestore.runStarting(null, editor, null);
+        inbox.unread = 3;
+        editor.text = "draft";
+        restart();
+
+        newRun();
+        Inbox inbox2 = new Inbox();
+        Editor editor2 = new Editor();
+        AutoRestore.runStarting(null, inbox2, null);
+        AutoRestore.runStarting(null, editor2, null);
+        assertEquals(3, inbox2.unread);
+        assertEquals("draft", editor2.text);
+    }
+
+    @Test
+    void aStateTooLargeToCaptureInTimeIsSkippedWithoutShiftingTheOthers() throws Exception {
+        newRun();
+        AutoRestore.captureBudgetNanos = 0; // the first run call's state takes "too long"
+        AutoRestore.runStarting(null, new Inbox(), null);
+        AutoRestore.captureBudgetNanos = AutoRestore.DEFAULT_BUDGET_NANOS;
+        Editor editor = new Editor();
+        AutoRestore.runStarting(null, editor, null);
+        editor.text = "draft";
+        restart();
+        assertTrue(log.stream().anyMatch(l -> l.contains("transient")), log.toString());
+
+        newRun();
+        AutoRestore.runStarting(null, new Inbox(), null);
+        Editor editor2 = new Editor();
+        AutoRestore.runStarting(null, editor2, null);
+        assertEquals("draft", editor2.text);
+    }
+
+    @Test
+    void anUnreadableStateFileIsIgnoredAndDeleted() throws Exception {
+        Files.write(session.resolve(SessionLayout.APP_STATE_FILE), new byte[] {'T', 'D', 'S', '1', 0, 0, 0, 1});
+        newRun();
+        Editor editor = new Editor();
+        AutoRestore.runStarting(null, editor, null);
+        assertEquals("", editor.text);
+        assertTrue(Files.notExists(session.resolve(SessionLayout.APP_STATE_FILE)));
+    }
+}

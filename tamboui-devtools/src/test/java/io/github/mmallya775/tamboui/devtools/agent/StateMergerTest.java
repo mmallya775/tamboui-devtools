@@ -412,4 +412,289 @@ class StateMergerTest {
         assertThrows(
                 IOException.class, () -> StateSnapshot.read(new DataInputStream(new ByteArrayInputStream(garbage))));
     }
+
+    static class Link {
+        int value;
+        Link next;
+    }
+
+    static class Chain {
+        Link head;
+
+        Chain(int length) {
+            for (int i = 0; i < length; i++) {
+                Link l = new Link();
+                l.next = head;
+                head = l;
+            }
+        }
+
+        Link tail() {
+            Link t = head;
+            while (t.next != null) {
+                t = t.next;
+            }
+            return t;
+        }
+    }
+
+    @Test
+    void deepGraphsAreRestored() {
+        Chain old = new Chain(100_000);
+        StateSnapshot base = snap(old);
+        old.tail().value = 7;
+        StateSnapshot last = snap(old);
+        Chain fresh = new Chain(100_000);
+        assertEquals(1, restore(base, last, fresh));
+        assertEquals(7, fresh.tail().value);
+    }
+
+    static class Views {
+        final List<String> items = new ArrayList<>();
+        final List<String> readOnly = java.util.Collections.unmodifiableList(items);
+        final Map<String, Integer> visits = new HashMap<>();
+        final Set<String> pages = visits.keySet();
+        final java.util.Collection<Integer> counts = visits.values();
+        final List<String> letters = new ArrayList<>(List.of("a", "b", "c"));
+        final List<String> firstTwo = letters.subList(0, 2);
+        List<String> copy = java.util.Collections.unmodifiableList(new ArrayList<>());
+    }
+
+    @Test
+    void viewsOfCollectionsStayViewsOfTheRestoredCollections() {
+        Views old = new Views();
+        StateSnapshot base = snap(old);
+        old.items.add("milk");
+        old.visits.put("home", 3);
+        old.letters.set(0, "z");
+        old.copy = java.util.Collections.unmodifiableList(new ArrayList<>(List.of("q")));
+        StateSnapshot last = snap(old);
+
+        Views fresh = new Views();
+        restore(base, last, fresh);
+        assertEquals(List.of("milk"), fresh.items);
+        assertEquals(Map.of("home", 3), fresh.visits);
+        assertEquals(List.of("z", "b", "c"), fresh.letters);
+        assertEquals(List.of("q"), fresh.copy, "an unmodifiable list of its own is still restored");
+        fresh.items.add("eggs");
+        fresh.visits.put("about", 1);
+        assertEquals(List.of("milk", "eggs"), fresh.readOnly, "the view still shows the live list");
+        assertEquals(Set.of("home", "about"), fresh.pages);
+        assertEquals(List.of(1, 3), fresh.counts.stream().sorted().toList());
+        assertEquals(List.of("z", "b"), fresh.firstTwo);
+    }
+
+    /** A key whose hash code depends on a field the restore writes. */
+    static class Tag implements Comparable<Tag> {
+        String name;
+
+        Tag(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Tag t && t.name.equals(name);
+        }
+
+        @Override
+        public int hashCode() {
+            return name.hashCode();
+        }
+
+        @Override
+        public int compareTo(Tag o) {
+            return name.compareTo(o.name);
+        }
+    }
+
+    static class Tagged {
+        // declared before the tags, so they are merged before the tags' names are written
+        final Set<Tag> starred = new java.util.HashSet<>();
+        final Map<Tag, Integer> uses = new HashMap<>();
+        final java.util.TreeSet<Tag> sorted = new java.util.TreeSet<>();
+        final java.util.PriorityQueue<Tag> queue = new java.util.PriorityQueue<>();
+        final Tag a = new Tag("a");
+        final Tag b = new Tag("b");
+
+        Tagged() {
+            starred.add(a);
+            uses.put(a, 1);
+            sorted.addAll(List.of(a, b));
+            queue.addAll(List.of(a, b));
+        }
+    }
+
+    @Test
+    void hashedAndSortedCollectionsStayConsistentWhenTheirElementsChange() {
+        Tagged old = new Tagged();
+        StateSnapshot base = snap(old);
+        old.a.name = "z";
+        StateSnapshot last = snap(old);
+
+        Tagged fresh = new Tagged();
+        restore(base, last, fresh);
+        assertEquals("z", fresh.a.name);
+        assertTrue(fresh.starred.contains(fresh.a), "the set finds its element by the new hash code");
+        assertEquals(1, fresh.uses.get(fresh.a));
+        assertEquals(List.of(fresh.b, fresh.a), new ArrayList<>(fresh.sorted), "sorted by the new name");
+        assertSame(fresh.b, fresh.queue.peek());
+    }
+
+    static final class Gadget implements java.io.Serializable {
+        static volatile boolean readObjectRan;
+
+        private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException {
+            in.defaultReadObject();
+            readObjectRan = true;
+        }
+    }
+
+    @Test
+    void valuesFromTheFileAreOnlyDeserializedAsJdkValueClasses() throws IOException {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        old.value = LocalDate.of(2026, 1, 2);
+        StateSnapshot last = snap(old);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+            out.writeObject(new Gadget());
+        }
+        // a tampered file: the value's bytes are replaced by another serialized class
+        last.nodes.stream().filter(n -> n.kind == StateSnapshot.Kind.VALUE).forEach(n -> n.bytes = bytes.toByteArray());
+
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value);
+        assertTrue(!Gadget.readObjectRan, "no readObject of a class outside the JDK value classes runs");
+
+        for (Object value : List.of(
+                new StringBuilder("abc"),
+                java.util.BitSet.valueOf(new long[] {5}),
+                java.util.Locale.CANADA_FRENCH,
+                java.time.ZonedDateTime.of(2026, 1, 2, 3, 4, 5, 0, java.time.ZoneId.of("Europe/Paris")),
+                new java.math.BigInteger("123456789012345678901234567890"),
+                java.net.URI.create("https://example.com/a"),
+                java.util.UUID.randomUUID())) {
+            old.value = value;
+            Holder restored = new Holder();
+            restore(base, snap(old), restored);
+            assertEquals(value.toString(), String.valueOf(restored.value), "JDK value classes are still restored");
+        }
+    }
+
+    @Test
+    void sortedCollectionsWithAComparatorAreNotRecreatedInNaturalOrder() {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        TreeMap<String, Integer> byLength = new TreeMap<>(java.util.Comparator.reverseOrder());
+        byLength.put("a", 1);
+        byLength.put("b", 2);
+        old.value = byLength;
+        StateSnapshot last = snap(old);
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value, "the comparator can't be recreated, so the map isn't either");
+
+        old.value = new TreeMap<>(Map.of("b", 2, "a", 1));
+        Holder natural = new Holder();
+        restore(base, snap(old), natural);
+        assertEquals(Map.of("a", 1, "b", 2), natural.value, "natural ordering is recreated");
+    }
+
+    @Test
+    void anonymousClassesAreNotRecreated() {
+        // javac numbers anonymous classes in source order: after an edit, the same name may stand
+        // for another class
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        old.value = new Object() {
+            final int n = 4;
+        };
+        StateSnapshot last = snap(old);
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value);
+    }
+
+    static class Screen {
+        final dev.tamboui.widgets.list.ListState list = new dev.tamboui.widgets.list.ListState();
+        final dev.tamboui.widgets.table.TableState table = new dev.tamboui.widgets.table.TableState();
+        final dev.tamboui.widgets.scrollbar.ScrollbarState scrollbar =
+                new dev.tamboui.widgets.scrollbar.ScrollbarState(50);
+        final dev.tamboui.widgets.input.TextInputState input = new dev.tamboui.widgets.input.TextInputState("hi");
+        final dev.tamboui.widgets.tabs.TabsState tabs = new dev.tamboui.widgets.tabs.TabsState();
+    }
+
+    @Test
+    void tambouiWidgetStatesAreRestored() {
+        Screen old = new Screen();
+        StateSnapshot base = snap(old);
+        old.list.select(3);
+        old.table.select(2);
+        old.scrollbar.position(7);
+        old.input.insert('!');
+        old.input.moveCursorLeft();
+        old.tabs.select(1);
+        StateSnapshot last = snap(old);
+
+        Screen fresh = new Screen();
+        restore(base, last, fresh);
+        assertEquals(3, fresh.list.selected());
+        assertEquals(2, fresh.table.selected());
+        assertEquals(7, fresh.scrollbar.position());
+        assertEquals("hi!", fresh.input.text());
+        assertEquals(2, fresh.input.cursorPosition());
+        assertEquals(1, fresh.tabs.selected());
+    }
+
+    static class Session {
+        long startedAt = System.nanoTime();
+        int count;
+    }
+
+    @Test
+    void valuesThatDifferPerRunKeepTheNewRunsValue() {
+        Session old = new Session();
+        StateSnapshot base = snap(old);
+        old.count = 5;
+        old.count = 0; // changed back to the initial value at runtime
+        StateSnapshot last = snap(old);
+
+        Session fresh = new Session();
+        fresh.startedAt = old.startedAt + 1;
+        long started = fresh.startedAt;
+        fresh.count = 0;
+        restore(base, last, fresh);
+        assertEquals(started, fresh.startedAt, "computed differently by this run: not overwritten");
+        assertEquals(0, fresh.count);
+    }
+
+    record Range(int low, int high) {
+        Range {
+            if (low > high) {
+                throw new IllegalArgumentException();
+            }
+        }
+    }
+
+    static class Bounds {
+        Range range = new Range(0, 10);
+        int count;
+    }
+
+    @Test
+    void aRecordWhoseConstructorRejectsTheMergedValuesKeepsItsNewValue() {
+        Bounds old = new Bounds();
+        StateSnapshot base = snap(old);
+        old.range = new Range(5, 10); // the user moved the low end
+        old.count = 1;
+        StateSnapshot last = snap(old);
+
+        Bounds fresh = new Bounds();
+        fresh.range = new Range(0, 3); // the code now creates a smaller range: 5..3 is invalid
+        restore(base, last, fresh);
+        assertEquals(new Range(0, 3), fresh.range);
+        assertEquals(1, fresh.count);
+    }
 }

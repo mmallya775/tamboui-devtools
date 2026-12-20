@@ -5,6 +5,7 @@ import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Kind;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Node;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Ref;
 import java.io.ByteArrayInputStream;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
@@ -64,7 +65,15 @@ final class StateMerger {
     private final Set<Integer> recordsInProgress = new HashSet<>();
     private final Map<Long, Boolean> equalToLast = new HashMap<>();
     private final Map<Long, Boolean> equalToBase = new HashMap<>();
+    /** Writes into fields, arrays and atomics, applied first. */
     private final List<Runnable> actions = new ArrayList<>();
+
+    /** Collection refills, applied after the writes, so hash codes of their elements are final. */
+    private final List<Runnable> refills = new ArrayList<>();
+
+    /** Objects whose fields were written: hashed or sorted collections holding them are re-indexed. */
+    private final Set<Object> written = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     private int applied;
 
     private StateMerger(StateCapture current, StateSnapshot base, StateSnapshot last, ClassLoader loader) {
@@ -86,19 +95,122 @@ final class StateMerger {
      */
     static int merge(StateCapture current, StateSnapshot base, StateSnapshot last, ClassLoader loader) {
         StateMerger m = new StateMerger(current, base, last, loader);
-        int roots = Math.min(m.current.roots.size(), last.roots.size());
+        onLargeStack(m::plan);
+        m.run(m.actions);
+        m.run(m.refills);
+        if (!m.written.isEmpty()) {
+            m.reindex();
+        }
+        return m.applied;
+    }
+
+    /**
+     * Stack size of the planning thread. Planning recurses once per level of the object graph, so a
+     * linked structure of 100,000 objects needs some 50 MB; the memory is only reserved, not used,
+     * for ordinary graphs.
+     */
+    private static final long PLANNING_STACK = 1L << 30;
+
+    /** Runs the task on a thread with a large stack and waits for it, rethrowing what it threw. */
+    private static void onLargeStack(Runnable task) {
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(
+                null,
+                () -> {
+                    try {
+                        task.run();
+                    } catch (Throwable t) {
+                        failure[0] = t;
+                    }
+                },
+                "tamboui-dev-restore",
+                PLANNING_STACK);
+        thread.setDaemon(true);
+        thread.start();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                thread.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (failure[0] instanceof RuntimeException e) {
+            throw e;
+        }
+        if (failure[0] instanceof Error e) {
+            throw e;
+        }
+    }
+
+    private void run(List<Runnable> list) {
+        for (Runnable action : list) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                // e.g. a collection whose add() refuses the old element: that one keeps its value
+            }
+        }
+    }
+
+    /**
+     * Hash-based and sorted collections of this run that hold an object whose fields were written
+     * keep it in the bucket (or position) of its old hash code (or order), where lookups no longer
+     * find it. They are filled again from their own elements.
+     */
+    private void reindex() {
+        for (Node n : current.nodes) {
+            boolean ordered = n.kind == Kind.SET
+                    || n.kind == Kind.MAP
+                    || n.type.equals("java.util.PriorityQueue")
+                    || n.type.equals("java.util.concurrent.PriorityBlockingQueue");
+            if (!ordered || isView(n, false) || isUnmodifiable(n.type) || isUnmodifiableWrapper(n.type)) {
+                continue;
+            }
+            boolean affected = false;
+            for (int i = 0; !affected && i < n.items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
+                affected = n.items.get(i) instanceof Ref r && written.contains(live.get(r.id()));
+            }
+            if (!affected) {
+                continue;
+            }
+            int before = applied; // not a restored value
+            try {
+                if (live.get(n.id) instanceof Map<?, ?> map) {
+                    @SuppressWarnings("unchecked")
+                    Map<Object, Object> m = (Map<Object, Object>) map;
+                    List<Object> pairs = new ArrayList<>();
+                    m.forEach((k, v) -> {
+                        pairs.add(k);
+                        pairs.add(v);
+                    });
+                    refill(m, pairs);
+                } else if (live.get(n.id) instanceof Collection<?> collection) {
+                    @SuppressWarnings("unchecked")
+                    Collection<Object> c = (Collection<Object>) collection;
+                    refill(c, new ArrayList<>(c));
+                }
+            } catch (RuntimeException e) {
+                // left as it was
+            }
+            applied = before;
+        }
+    }
+
+    private void plan() {
+        int roots = Math.min(current.roots.size(), last.roots.size());
         for (int i = 0; i < roots; i++) {
-            m.pair(m.current.roots.get(i), last.roots.get(i));
+            pair(current.roots.get(i), last.roots.get(i));
         }
         for (int i = 0; i < roots; i++) {
             Object b = base != null && i < base.roots.size() ? base.roots.get(i) : ABSENT;
             // A root itself can't be replaced (it is a parameter of the run loop); its insides can.
-            m.merge(m.current.roots.get(i), last.roots.get(i), b);
+            merge(current.roots.get(i), last.roots.get(i), b);
         }
-        for (Runnable action : m.actions) {
-            action.run();
-        }
-        return m.applied;
     }
 
     // ---- matching ----------------------------------------------------------------------------
@@ -287,6 +399,11 @@ final class StateMerger {
             Node c = current.node(cr);
             Node l = last.node(lr);
             Node b = bv instanceof Ref br && base != null ? base.node(br) : null;
+            if (isView(c, false) || isView(l, true)) {
+                // keySet(), values(), subList()... or an unmodifiable view of a collection that is
+                // restored itself: replacing it would detach it from what it shows.
+                throw new Unrestorable();
+            }
             if (c.kind == l.kind && c.type.equals(l.type) && !isUnmodifiable(c.type)) {
                 Object target = live.get(c.id);
                 switch (c.kind) {
@@ -295,7 +412,7 @@ final class StateMerger {
                         objectFor.put(l.id, target);
                         @SuppressWarnings("unchecked")
                         Collection<Object> collection = (Collection<Object>) target;
-                        actions.add(() -> refill(collection, items));
+                        refills.add(() -> refill(collection, items));
                         return KEEP;
                     }
                     case MAP -> {
@@ -303,7 +420,7 @@ final class StateMerger {
                         objectFor.put(l.id, target);
                         @SuppressWarnings("unchecked")
                         Map<Object, Object> map = (Map<Object, Object>) target;
-                        actions.add(() -> refill(map, items));
+                        refills.add(() -> refill(map, items));
                         return KEEP;
                     }
                     case ARRAY -> {
@@ -333,6 +450,60 @@ final class StateMerger {
             }
         }
         return materialize(lv);
+    }
+
+    /** Writable JDK wrappers: refilling them writes through to what they wrap, which is fine. */
+    private static boolean isWritableWrapper(String type) {
+        return type.startsWith("java.util.Collections$Synchronized")
+                || type.startsWith("java.util.Collections$Checked")
+                || type.equals("java.util.Collections$SetFromMap")
+                || type.equals("java.util.Collections$AsLIFOQueue");
+    }
+
+    private static boolean isUnmodifiableWrapper(String type) {
+        return type.startsWith("java.util.Collections$Unmodifiable");
+    }
+
+    /**
+     * Whether a collection node is a view of another collection, which must be neither refilled
+     * (that would write into, or empty, the collection behind it) nor replaced (that would detach
+     * it). Views are left alone: the collection behind them is restored on its own.
+     */
+    private boolean isView(Node n, boolean ofLastRun) {
+        if (n.kind != Kind.LIST && n.kind != Kind.SET && n.kind != Kind.MAP) {
+            return false;
+        }
+        String type = n.type;
+        if (!type.startsWith("java.") || type.indexOf('$') < 0) {
+            return false;
+        }
+        if (isUnmodifiableWrapper(type)) {
+            // Only when it showed the same elements as a modifiable collection when the last run
+            // ended (that one is restored itself); an unmodifiable list that is the only owner of
+            // its elements is replaced by a copy. A view that was empty is never replaced anyway.
+            return ofLastRun && !n.items.isEmpty() && mirrorsCollection(n);
+        }
+        return !isWritableWrapper(type) && !isUnmodifiable(type);
+    }
+
+    private Set<List<Object>> modifiableContents;
+
+    private boolean mirrorsCollection(Node wrapper) {
+        if (modifiableContents == null) {
+            modifiableContents = new HashSet<>();
+            for (Node n : last.nodes) {
+                if ((n.kind == Kind.LIST || n.kind == Kind.SET || n.kind == Kind.MAP)
+                        && !isUnmodifiableWrapper(n.type)
+                        && !isUnmodifiable(n.type)) {
+                    modifiableContents.add(contents(n));
+                }
+            }
+        }
+        return modifiableContents.contains(contents(wrapper));
+    }
+
+    private static List<Object> contents(Node n) {
+        return List.of(n.kind == Kind.MAP, n.items);
     }
 
     /** JDK collections that can't be refilled in place: a new one is stored in the field instead. */
@@ -391,6 +562,21 @@ final class StateMerger {
 
     private void refill(Collection<Object> collection, List<Object> items) {
         List<Object> before = new ArrayList<>(collection);
+        if (collection instanceof List<Object> list && list.size() == items.size()) {
+            // Same size: set the elements, a change that keeps subList() views of the list valid.
+            try {
+                for (int i = 0; i < items.size(); i++) {
+                    list.set(i, items.get(i));
+                }
+                applied++;
+                return;
+            } catch (RuntimeException e) {
+                for (int i = 0; i < before.size(); i++) {
+                    list.set(i, before.get(i));
+                }
+                throw e;
+            }
+        }
         try {
             collection.clear();
             collection.addAll(items);
@@ -521,7 +707,9 @@ final class StateMerger {
 
     private Object materializeObject(Node n) throws Exception {
         Class<?> type = load(n.type);
-        if (StateCapture.kindOf(type) != Kind.OBJECT) {
+        if (StateCapture.kindOf(type) != Kind.OBJECT || type.isAnonymousClass() || type.isLocalClass()) {
+            // Anonymous and local classes are numbered in source order: after an edit, the name may
+            // stand for another class. Like lambdas, they are only updated in place.
             throw new Unrestorable();
         }
         Object o = register(n, allocate(type));
@@ -571,6 +759,9 @@ final class StateMerger {
     }
 
     private Object materializeCollection(Node n) throws Exception {
+        if (n.fields.containsKey(StateCapture.COMPARATOR)) {
+            throw new Unrestorable(); // a new one would sort in natural order
+        }
         List<Object> items = new ArrayList<>(n.items.size());
         Collection<Object> target = newInstance(n.type, Collection.class);
         if (target != null) {
@@ -600,6 +791,9 @@ final class StateMerger {
     }
 
     private Object materializeMap(Node n) throws Exception {
+        if (n.fields.containsKey(StateCapture.COMPARATOR)) {
+            throw new Unrestorable(); // a new one would sort in natural order
+        }
         Map<Object, Object> target = newInstance(n.type, Map.class);
         if (target != null) {
             register(n, target);
@@ -656,7 +850,13 @@ final class StateMerger {
 
     private Object deserialize(byte[] bytes) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
-            return in.readObject(); // JDK value classes only, see StateCapture
+            // The bytes come from a file: only JDK value classes (see StateCapture) may be created.
+            in.setObjectInputFilter(info -> info.serialClass() == null
+                    ? ObjectInputFilter.Status.UNDECIDED
+                    : StateCapture.isValueClass(info.serialClass())
+                            ? ObjectInputFilter.Status.ALLOWED
+                            : ObjectInputFilter.Status.REJECTED);
+            return in.readObject();
         }
     }
 
@@ -693,6 +893,7 @@ final class StateMerger {
     private void set(Field field, Object target, Object value) {
         try {
             setNow(field, target, value);
+            written.add(target);
             applied++;
         } catch (Unrestorable ignored) {
             // type changed, or a field that can't be written: keep the current value
