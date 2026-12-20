@@ -27,9 +27,10 @@ class Failed(Exception):
 
 
 class Session:
-    """`mvn tamboui-dev:run` in `app_dir`, attached to a pseudo-terminal."""
+    """`mvn tamboui-dev:run` (or `command`, an argument list) in `app_dir`, attached to a
+    pseudo-terminal."""
 
-    def __init__(self, app_dir, maven_args=()):
+    def __init__(self, app_dir, maven_args=(), command=None):
         self.screen = pyte.Screen(COLS, ROWS)
         self.stream = pyte.ByteStream(self.screen)
         self.raw = bytearray()
@@ -41,7 +42,8 @@ class Session:
             try:
                 os.chdir(app_dir)
                 os.environ["TERM"] = "xterm-256color"
-                os.execvp("mvn", ["mvn", "-q", *maven_args, "tamboui-dev:run"])
+                argv = command or ["mvn", "-q", *maven_args, "tamboui-dev:run"]
+                os.execvp(argv[0], argv)
             finally:
                 os._exit(127)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
@@ -114,16 +116,25 @@ class Session:
 
 
 class App:
-    """A dev session on a temporary copy of `examples/<example>`; `package` locates its sources."""
+    """A dev session on a temporary copy of `examples/<example>`; `package` locates its sources.
+    `prepare(app_dir)`, if given, runs before the session starts. `command` (an argument list, or
+    a function returning one after `prepare`) replaces Maven; `build_dir` is where its build puts
+    the session directory."""
 
-    def __init__(self, example, package, maven_args=()):
+    def __init__(self, example, package, maven_args=(), command=None, prepare=None, build_dir="target"):
         self.work = tempfile.mkdtemp(prefix=f"tamboui-dev-{example}-")
         self.dir = os.path.join(self.work, example)
         shutil.copytree(os.path.join(ROOT, "examples", example), self.dir,
                         ignore=shutil.ignore_patterns("target", "build", ".gradle"))
         self.src = os.path.join(self.dir, "src", "main", "java", *package.split("."))
-        self.log = os.path.join(self.dir, "target", "tamboui-dev", "dev.log")
-        self.session = Session(self.dir, maven_args)
+        self.log = os.path.join(self.dir, build_dir, "tamboui-dev", "dev.log")
+        if prepare:
+            try:
+                prepare(self.dir)
+            except BaseException:
+                shutil.rmtree(self.work, ignore_errors=True)
+                raise
+        self.session = Session(self.dir, maven_args, command() if callable(command) else command)
 
     def close(self):
         self.session.kill()
