@@ -12,7 +12,7 @@ second, **without losing its state**.
 <plugin>
     <groupId>io.github.mmallya775</groupId>
     <artifactId>tamboui-devtools-maven-plugin</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0-SNAPSHOT</version>
     <configuration>
         <mainClass>com.example.App</mainClass> <!-- not needed if exec.mainClass is set -->
     </configuration>

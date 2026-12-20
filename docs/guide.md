@@ -38,7 +38,7 @@ on yours:
 <dependency>
     <groupId>io.github.mmallya775</groupId>
     <artifactId>tamboui-devtools</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0-SNAPSHOT</version>
     <optional>true</optional>
 </dependency>
 ```
@@ -320,7 +320,7 @@ main class. The compiler settings from your Gradle build aren't read; pass them 
 The supervisor is a plain Java program inside the `tamboui-devtools` jar:
 
 ```bash
-java -cp tamboui-devtools-0.1.0.jar io.github.mmallya775.tamboui.devtools.launcher.DevLauncher \
+java -cp tamboui-devtools-0.2.0-SNAPSHOT.jar io.github.mmallya775.tamboui.devtools.launcher.DevLauncher \
     --main com.example.App \
     --classes target/classes \
     --classpath "target/classes:<dependency jars>" \
