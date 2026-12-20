@@ -416,21 +416,46 @@ Modules with `pom` packaging and your library modules are skipped: only the app 
 Gradle runs tasks inside its daemon, which has no TTY, so a TUI can't run inside a Gradle task.
 Instead, a small task writes a Java argument file, and you start the session with `java`:
 
-```bash
-./gradlew tambouiDev          # compiles and writes build/tamboui-dev.args
-java @build/tamboui-dev.args  # run in a terminal
+*(unreleased)* Copy [`tamboui-dev.gradle.kts`](../examples/counter-app/tamboui-dev.gradle.kts)
+next to your app's `build.gradle.kts` and apply it at the end of that file:
+
+```kotlin
+plugins {
+    application
+}
+application {
+    mainClass = "com.example.App"   // or: extra["tambouiDevMainClass"] = "com.example.App"
+}
+repositories {
+    mavenCentral()
+}
+// ... your java toolchain and dependencies
+
+extra["tambouiDevVersion"] = "0.1.0"   // the default; DevTools comes from Maven Central
+apply(from = "tamboui-dev.gradle.kts")
 ```
 
-Copy the `TambouiDevArgs` task class, its registration and the `tambouiDev` configuration from
-[`examples/counter-app/build.gradle.kts`](../examples/counter-app/build.gradle.kts), set your main
-class, and set the DevTools version (the example uses `0.2.0-SNAPSHOT` from `mavenLocal()`;
-`0.1.0` comes from Maven Central and works with this task too).
+Then, in a terminal:
 
-The task reads `release`, `encoding`, `compilerArgs` and the annotation processor path from
-`compileJava`, so recompiled classes match your build, and it works with the configuration cache
-*(unreleased; the 0.1.0 example hard-codes `--release 25` and reads none of them)*. Honest caveat:
-this version of the task hasn't been run with a real Gradle yet. An argument file in its format was
-checked to start a session that renders, hot-swaps and quits cleanly; please report problems.
+```bash
+./gradlew tambouiDev   # compiles, writes build/tamboui-dev.args and prints the command:
+                       #   Start the dev session with:  /path/to/jdk-25/bin/java @/…/build/tamboui-dev.args
+/path/to/jdk-25/bin/java @build/tamboui-dev.args
+```
+
+The session runs on your build's Java toolchain (JDK 25 or newer). The task takes the classpath,
+sources and javac settings (`release`, `encoding`, `compilerArgs`, annotation processors) from the
+`main` source set and `compileJava`, and works with the configuration cache and the daemon. Optional
+`extra` properties: `tambouiDevJvmArgs` and `tambouiDevAppArgs` (lists of strings) for the app's
+JVM options and arguments. For `DevState`, also add DevTools to `implementation`.
+
+In a multi-project build, apply it in the app's project. Library projects the app depends on run
+from their classes directories, and from 0.2.0 their sources are recompiled on save too. Run
+`./gradlew :app:tambouiDev` again after changing the build or dependencies.
+
+Checked with Gradle 9.9.4, with and without the daemon and the configuration cache, and with a
+library project (`tools/tty_gradle_test.py`). The script works with DevTools 0.1.0 too; the task in
+the 0.1.0 release's example build script hard-codes `--release 25` and breaks with library projects.
 
 ## Other build tools: the CLI
 

@@ -20,9 +20,10 @@ mvn install -Dinvoker.skip          #   the same without the invoker ITs
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
 mvn verify -pl tamboui-devtools-maven-plugin -Dinvoker.test=multi-module   # one invoker IT
 python3 tools/run_tty_tests.py      # all real-terminal tests (needs: pip install pyte, mvn install)
-python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state
+python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state, gradle
 python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-app (resource edits)
 python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
+GRADLE=/path/to/bin/gradle python3 tools/tty_gradle_test.py  # the Gradle flow (skipped without Gradle)
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
 python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
@@ -107,7 +108,8 @@ tamboui-devtools-maven-plugin/        Maven plugin, goal prefix tamboui-dev (plu
     ResourceRoots.java                resource dirs safe to copy raw (not filtered, no targetPath)
   src/it/                             invoker ITs: run-app, multi-module, annotation-processor,
                                       autodetect-main, ambiguous-main
-examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
+examples/counter-app/                 standalone Maven + Gradle example (not in the reactor);
+                                      tamboui-dev.gradle.kts is the Gradle support users copy
 examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
 examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
 examples/css-app/                     Toolkit styled by a .tcss stylesheet (not in the reactor)
@@ -115,6 +117,7 @@ tools/ttylib.py                       pseudo-terminal session helpers shared by 
 tools/run_tty_tests.py                runs every terminal test
 tools/tty_smoke_test.py               pseudo-terminal end-to-end test
 tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
+tools/tty_gradle_test.py              pseudo-terminal test of the Gradle flow (also multi-project)
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
 tools/compat_matrix.py                tests against other TamboUI versions
@@ -294,8 +297,8 @@ Contributions are accepted under the project's [MIT license](LICENSE).
 
 - Filtered resources (and those with a `targetPath`) aren't watched; applying Maven's filtering
   in the session would fix that.
-- Gradle has no plugin, only the argument-file task in the example, and its current version hasn't
-  been run with a real Gradle (only an argument file in its format was tested).
+- Gradle has no plugin, only the script `examples/counter-app/tamboui-dev.gradle.kts`, applied
+  with `apply(from = ...)`; the session is started by `java`, not by Gradle.
 - Annotation processors in dev mode are only tested with Lombok (the `annotation-processor`
   invoker IT).
 - Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
