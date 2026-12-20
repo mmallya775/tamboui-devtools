@@ -61,3 +61,10 @@ Outside dev mode this simply returns `new AppState()`, so it's safe to leave in 
 - [CLAUDE.md](CLAUDE.md): architecture and guidelines for contributors (people and AI assistants).
 
 Requires JDK 25 and TamboUI 0.7.0 or newer.
+
+## How this project was made
+
+This project was developed with [Claude Code](https://claude.com/claude-code), Anthropic's AI
+coding assistant. I set the goals, made the design decisions and tested it on my own apps; much
+of the code, tests and documentation was written by Claude Code. Commits it contributed to are
+marked with a `Co-Authored-By: Claude` trailer.
