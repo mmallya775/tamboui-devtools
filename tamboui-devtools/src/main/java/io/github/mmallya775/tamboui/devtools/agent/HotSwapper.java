@@ -109,8 +109,10 @@ final class HotSwapper {
         try {
             inst.redefineClasses(batch.definitions().toArray(ClassDefinition[]::new));
         } catch (UnsupportedOperationException e) {
+            batch.rollback().run();
             return new Result.NeedsRestart("structural change in " + names + " (" + e.getMessage() + ")");
         } catch (Exception | LinkageError e) {
+            batch.rollback().run();
             return new Result.NeedsRestart("redefinition of " + names + " failed: " + e);
         }
         batch.commit().run();
@@ -121,6 +123,6 @@ final class HotSwapper {
     private static StructuralSwap.Batch asCompiled(Map<Class<?>, byte[]> changed) {
         List<ClassDefinition> definitions = new ArrayList<>();
         changed.forEach((c, bytes) -> definitions.add(new ClassDefinition(c, bytes)));
-        return new StructuralSwap.Batch(definitions, () -> {}, List.of());
+        return new StructuralSwap.Batch(definitions, () -> {}, () -> {}, List.of());
     }
 }
