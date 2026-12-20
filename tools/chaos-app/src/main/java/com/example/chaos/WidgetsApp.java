@@ -33,6 +33,8 @@ public class WidgetsApp {
                         if (!(event instanceof KeyEvent k)) {
                             return false;
                         }
+                        // CHAOS-CRASH-BEGIN
+                        // CHAOS-CRASH-END
                         if (k.isKey(KeyCode.F1)) {
                             model.screen = Model.Screen.LIST;
                         } else if (k.isKey(KeyCode.F2)) {

@@ -177,6 +177,9 @@ class Chaos:
         return self.n
 
     def write_view(self, extra_body=""):
+        write(os.path.join(self.app.src, self.view), self.view_text(extra_body))
+
+    def view_text(self, extra_body=""):
         path = os.path.join(self.app.src, self.view)
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -188,8 +191,7 @@ class Chaos:
         helpers = "\n\n".join(d for d in (e.helper_decl() for e in self.elems) if d)
         text = replace_region(text, "CHAOS-BODY", extra_body + body, "        ")
         text = replace_region(text, "CHAOS-FIELDS", fields + "\n" if fields else "", "    ")
-        text = replace_region(text, "CHAOS-HELPERS", helpers + "\n" if helpers else "", "    ")
-        write(path, text)
+        return replace_region(text, "CHAOS-HELPERS", helpers + "\n" if helpers else "", "    ")
 
     def write_extra(self, n):
         write(os.path.join(self.app.src, f"Extra{n}.java"),
@@ -203,12 +205,17 @@ class Chaos:
         write(path, replace_region(text, "CHAOS-FOOTER", f'        String mark = "foot=F{self.footer}";\n',
                                    "        "))
 
-    def write_css(self):
-        path = os.path.join(self.app.dir, "src", "main", "resources", "styles", "chaos.tcss")
-        with open(path, encoding="utf-8") as f:
+    def css_path(self):
+        return os.path.join(self.app.dir, "src", "main", "resources", "styles", "chaos.tcss")
+
+    def css_text(self):
+        with open(self.css_path(), encoding="utf-8") as f:
             text = f.read()
-        write(path, replace_region(text, "CHAOS-CSS", f".cssmark {{\n    color: {self.css};\n}}\n", "",
-                                   comment=("/* ", " */")))
+        return replace_region(text, "CHAOS-CSS", f".cssmark {{\n    color: {self.css};\n}}\n", "",
+                              comment=("/* ", " */"))
+
+    def write_css(self):
+        write(self.css_path(), self.css_text())
 
     # --- what the screen and the log must show ----------------------------------------------------
 
@@ -273,9 +280,14 @@ class Chaos:
 
     def begin(self):
         self.log_offset = len(self.app.log_text())
+        self.begin_keep_log()
+        self.gone = []
+
+    def begin_keep_log(self):
+        """Takes the run's pid and counts as they are now, still checking the log from begin()."""
         self.pid = self.app.pids()[-1]
         self.runs = self.app.runs_started()
-        self.gone = []
+        self.restarts_before = self.app.log_text().count("restarting app")
 
     def expect(self, decision, allowed_log=(), timeout=None):
         """Waits for the outcome of an edit: 'swap', 'restart' or 'none', then checks everything."""
@@ -295,6 +307,8 @@ class Chaos:
             self.fail("expected a hot swap, but the app restarted")
         if decision == "none" and (swapped or restarted):
             self.fail("expected no reload")
+        if decision == "none_or_swap" and restarted:
+            self.fail("expected no restart")
         pid = self.app.pids()[-1]
         if decision != "restart" and pid != self.pid:
             self.fail(f"the app was restarted unexpectedly (pid {self.pid} -> {pid})")
@@ -513,6 +527,110 @@ class Chaos:
         self.window = self.first_row(self.app.text())
         self.check_alive()
 
+    def step_editor_save(self):
+        """Saves like editors that never write the file in place: through temporary files, renames
+        and backups next to it. Only the final content may count."""
+        style = self.rng.choice(["jetbrains", "vim", "gedit", "emacs"])
+        self.history[-1] += f" {style}"
+        css = self.mode == "toolkit" and self.rng.random() < 0.3
+        if css:
+            self.css = self.rng.choice([c for c in CSS_COLORS if c != self.css])
+            path = self.css_path()
+            content = self.css_text()
+        else:
+            self.gone.append(self.elems[0].marker())
+            self.elems[0] = Elem("plain", self.next_n())
+            path = os.path.join(self.app.src, self.view)
+            content = self.view_text()
+        folder, name = os.path.split(path)
+        if style == "jetbrains":
+            write(path + "___jb_tmp___", content)
+            os.replace(path, path + "___jb_old___")
+            os.replace(path + "___jb_tmp___", path)
+            os.remove(path + "___jb_old___")
+        elif style == "vim":
+            probe = os.path.join(folder, "4913")
+            write(probe, "")
+            os.remove(probe)
+            swp = os.path.join(folder, f".{name}.swp")
+            write(swp, "vim swap " * 50)
+            os.replace(path, path + "~")
+            write(path, content)
+            os.remove(path + "~")
+            os.remove(swp)
+        elif style == "gedit":
+            tmp = os.path.join(folder, ".goutputstream-" + "".join(self.rng.choice("ABCDEFGH123") for _ in range(6)))
+            write(tmp, content)
+            os.replace(tmp, path)
+        else:
+            lock = os.path.join(folder, f".#{name}")
+            os.symlink("user@host.1234:1700000000", lock)
+            write(os.path.join(folder, f"#{name}#"), content)
+            write(path, content)
+            os.remove(os.path.join(folder, f"#{name}#"))
+            os.remove(lock)
+        self.expect("restart" if css else "swap")
+        if css and self.app.log_text().count("restarting app") > self.restarts_before + 1:
+            self.fail("one save restarted the app more than once")
+
+    def step_crash(self):
+        """The app dies (System.exit(3) on a key): the session waits, and the next save starts it
+        again, with fresh state since nothing was saved for a restart."""
+        path = os.path.join(self.app.src, "WidgetsApp.java")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        crash = ("                        if (k.isChar('!')) {\n"
+                 "                            System.exit(3);\n                        }\n")
+        write(path, replace_region(text, "CHAOS-CRASH", crash, "                        "))
+        self.expect("swap")
+        self.begin()
+        self.app.session.send("!")
+        self.wait(lambda t: "app exited with code 3" in self.new_log(), "the app to exit with code 3", SWAP_TIMEOUT)
+        self.app.session.pump(0.5)
+        if BAD_SCREEN.search(self.app.text()):
+            self.fail("stack trace or warning on the console after the crash")
+        write(path, text)  # the crash code goes away again
+        self.state = {"screen": "LIST", "count": 0, "sel": 0, "inp": "", "done": set()}
+        self.window = "Task 001"
+        self.wait(lambda t: self.app.runs_started() > self.runs, "the app to start again after a save", RESTART_TIMEOUT)
+        self.wait(lambda t: self.screen_ok(t), "the app started again with fresh state", SWAP_TIMEOUT)
+        self.check_log(("app exited with code 3",))
+        self.check_alive()
+
+    def step_css_error(self):
+        """A stylesheet that doesn't parse, then fixed."""
+        self.history[-1] += " broken"
+        write(self.css_path(), self.css_text().replace(f"color: {self.css};", "color: ;; }} {{ @@"))
+        self.wait(lambda t: "restarting app" in self.new_log() or "app exited with code" in self.new_log(),
+                  "the restart for the broken stylesheet", RESTART_TIMEOUT)
+        self.app.session.pump(1.5)
+        self.history[-1] += " -> " + ("exited" if "app exited with code" in self.new_log() else "ran")
+        self.begin_keep_log()
+        self.css = self.rng.choice([c for c in CSS_COLORS if c != self.css])
+        self.write_css()
+        if "app exited with code" in self.new_log():
+            # It failed before its UI started, so the state saved by the restart is still there.
+            self.wait(lambda t: self.app.runs_started() > self.runs, "the app to start again", RESTART_TIMEOUT)
+            self.wait(lambda t: self.screen_ok(t), "the fixed stylesheet on screen", SWAP_TIMEOUT)
+            self.check_alive()
+        else:
+            self.expect("restart")
+
+    def step_delete_referenced(self):
+        """Deletes a class that is still used (a mistaken delete), then brings it back (undo)."""
+        e = self.rng.choice([e for e in self.elems if e.kind == "extra"])
+        path = os.path.join(self.app.src, f"Extra{e.n}.java")
+        with open(path, encoding="utf-8") as f:
+            content = f.read()
+        os.remove(path)
+        self.wait(lambda t: "compile error" in t and "compilation failed" in self.new_log(),
+                  "the compile error for the missing class", SWAP_TIMEOUT)
+        self.check_alive()
+        write(path, content)
+        self.wait(lambda t: "compile error" not in t, "the compile error to go away", SWAP_TIMEOUT)
+        # The class file comes back with the bytes the JVM has; redefining it again is harmless.
+        self.expect("none_or_swap", allowed_log=("compilation failed", "error:", f"Extra{e.n}", "^", "symbol"))
+
     def step_touch(self):
         os.utime(os.path.join(self.app.src, self.rng.choice([self.view, "Footer.java"])))
         self.expect("none")
@@ -534,8 +652,12 @@ class Chaos:
         steps = {"keys": 30, "body": 12, "add": 10, "remove": 8, "compile_error": 4, "throw": 4,
                  "two_files": 4, "double_save": 4, "touch": 3, "same_content": 2, "type_during_swap": 4,
                  "burst": 2, "resize": 2}
+        steps["editor_save"] = 4
         if self.mode == "widgets":
             steps["handler"] = 3
+            steps["crash"] = 1
+        else:
+            steps["css_error"] = 2
         if self.mode == "toolkit":
             steps["css"] = 4
         if len(self.elems) >= MAX_ELEMENTS:
@@ -544,6 +666,7 @@ class Chaos:
             steps["remove"] = 0
         if any(e.kind == "extra" for e in self.elems):
             steps["rename_class"] = 3
+            steps["delete_referenced"] = 2
         names = list(steps)
         return self.rng.choices(names, weights=[steps[k] for k in names])[0]
 
