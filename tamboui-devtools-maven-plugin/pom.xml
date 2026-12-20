@@ -60,6 +60,15 @@
                 <configuration>
                     <goalPrefix>tamboui-dev</goalPrefix>
                 </configuration>
+                <executions>
+                    <!-- mvn tamboui-dev:help [-Ddetail -Dgoal=run] -->
+                    <execution>
+                        <id>help-mojo</id>
+                        <goals>
+                            <goal>helpmojo</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
