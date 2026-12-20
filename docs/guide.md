@@ -282,7 +282,8 @@ Not carried over:
 
 - **Annotation processors** (`annotationProcessorPaths`). javac 23+ doesn't run processors
   implicitly; add `<compilerArgs><arg>-proc:full</arg></compilerArgs>` to the DevTools plugin if
-  your processors are on the classpath.
+  your processors are on the classpath. When a compile fails and the classpath has processors
+  that aren't enabled, `dev.log` says so.
 - **Resource filtering** (`<filtering>true</filtering>`) isn't applied to resources copied in dev
   mode.
 
@@ -296,9 +297,12 @@ mvn tamboui-dev:run -pl app -am
 
 Modules with `pom` packaging and modules without a main class (your libraries) are skipped.
 
-- Sources of the **app module** are watched and recompiled when you save.
-- Classes of **other modules** are hot-swapped when they are rebuilt, for example by IntelliJ's
-  *Build Project* (Ctrl+F9). Saving their sources alone doesn't recompile them.
+- Sources of the app module, and of every module whose `target/classes` the app runs from
+  (the ones `-am` builds), are watched and recompiled when you save. A change to a library
+  that breaks app code is reported right away.
+- Without `-am`, other modules come from jars in `~/.m2` and aren't watched.
+- The changed files of all modules are compiled together with the app module's compiler
+  settings.
 
 ## Gradle
 
@@ -328,7 +332,9 @@ java -cp tamboui-devtools-0.2.0-SNAPSHOT.jar io.github.mmallya775.tamboui.devtoo
     -- app arguments
 ```
 
-Run it without arguments to list every option.
+Run it without arguments to list every option. For a library module whose sources should be
+compiled on save too, add `--module classes=lib/target/classes,sources=lib/src/main/java` (and put
+its classes directory on `--classpath`).
 
 ## Troubleshooting
 

@@ -57,7 +57,8 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
     launcher/                         the supervisor
       DevSession.java                 session loop: launch, watch, compile, relaunch
-      IncrementalBuild.java           staging, API-change detection, dependents, pending failures
+      IncrementalBuild.java           staging, API-change detection, dependents, pending failures,
+                                      stale classes, routing classes to their module
       ClassApi.java                   class fingerprint / references (class-file API)
       SourceCompiler.java             javax.tools wrapper
       SessionLock.java                one session per session directory
@@ -202,8 +203,6 @@ Contributions are accepted under the project's [MIT license](LICENSE).
 
 ## Known limitations (ideas for contributions)
 
-- Sources of other reactor modules aren't recompiled on save. Their classes are swapped when an
-  IDE rebuilds them. This would need `IncrementalBuild` to handle several output directories.
 - Annotation processors and resource filtering aren't applied in dev mode.
 - Gradle has no plugin, only the argument-file task in the example.
 - Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
