@@ -103,6 +103,8 @@ public final class DevSession {
                 // after the app exits) keeps a fix saved right as the app crashed from being lost.
                 relaunch.drainPermits();
                 exitCode = launch(agentJar);
+                // No agent listens there any more; a poke must not reach whatever takes the port next.
+                Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.AGENT_PORT_FILE));
                 if (Files.exists(restartMarker())) {
                     String reason = Files.readString(restartMarker()).strip();
                     log.info("restarting app (" + reason + ")");
