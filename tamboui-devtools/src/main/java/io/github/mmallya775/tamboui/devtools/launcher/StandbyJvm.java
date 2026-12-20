@@ -33,9 +33,6 @@ final class StandbyJvm implements AutoCloseable {
 
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
 
-    /** A released standby confirms within this time, or the app is started the normal way. */
-    private static final long RELEASE_TIMEOUT_MILLIS = 2_000;
-
     /** How long the app's class-init log must stay quiet before its startup counts as done. */
     private static final long STARTUP_QUIET_MILLIS = 100;
 
@@ -199,9 +196,20 @@ final class StandbyJvm implements AutoCloseable {
         try {
             w.socket.getOutputStream().write('G');
             w.socket.getOutputStream().flush();
-            // It answers once its current class is prepared, which takes a few milliseconds at most.
-            outcome = w.outcome.get(RELEASE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
-        } catch (IOException | java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            // It answers once its current class is prepared: a few milliseconds, longer on a busy
+            // machine. No time limit: once it has the release it may already run the app, and
+            // starting another app next to it would put two apps on the terminal. Only a refusal
+            // or its end (the connection closes) means "start the app the normal way".
+            outcome = null;
+            while (enabled) {
+                try {
+                    outcome = w.outcome.get(100, TimeUnit.MILLISECONDS);
+                    break;
+                } catch (java.util.concurrent.TimeoutException e) {
+                    // still preparing its current class; the session closing ends the wait
+                }
+            }
+        } catch (IOException | java.util.concurrent.ExecutionException e) {
             outcome = null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

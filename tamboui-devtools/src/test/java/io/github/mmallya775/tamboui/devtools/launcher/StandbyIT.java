@@ -81,8 +81,7 @@ class StandbyIT {
     void restartRunsThePreparedJvmWithTheNewClasses() throws Exception {
         start("", Map.of());
         String[] v1 = await("v1");
-        awaitLog("standby ready \\((\\d+) classes\\)");
-        String standbyPid = awaitLog("standby JVM started \\(pid (\\d+)\\)");
+        String standbyPid = awaitStandby(", (\\d+) classes\\)");
 
         // Greeter was initialized by the first run, so it is on the list the standby prepared from.
         // A structural change restarts the app: it must run the new Greeter, not one loaded early.
@@ -90,7 +89,8 @@ class StandbyIT {
         String[] v2 = await("v2");
         assertNotEquals(v1[0], v2[0], "structural change must restart the JVM");
         assertEquals(standbyPid, v2[0], "the restart did not use the standby JVM");
-        assertTrue(log().contains("app started (pid " + v2[0] + ") in the standby JVM"), log());
+        // The released app may print before the supervisor has logged that it released it.
+        awaitLog("app started \\(pid " + v2[0] + "\\) in the standby JVM");
         assertEquals("null", v2[2]);
 
         // The library was initialized before the app's main class was even loaded, and no app
@@ -114,11 +114,12 @@ class StandbyIT {
         start("System.setProperty(\"app.mode\", \"custom\");", Map.of());
         String[] v1 = await("v1");
         assertEquals("custom", v1[2]);
-        awaitLog("standby ready \\((\\d+) classes, not initialized");
+        awaitStandby(", (\\d+) classes, not initialized: the app changed property app.mode\\)");
 
         editGreeter("static String extra = \"v2\";", "return extra;");
         String[] v2 = await("v2");
-        assertTrue(log().contains("app started (pid " + v2[0] + ") in the standby JVM"), log());
+        // The released app may print before the supervisor has logged that it released it.
+        awaitLog("app started \\(pid " + v2[0] + "\\) in the standby JVM");
         assertEquals("custom", v2[2], "the library was initialized before the app set its property");
     }
 
@@ -289,6 +290,16 @@ class StandbyIT {
         }
         fail("the session log never matched " + regex + ":\n" + log());
         return null;
+    }
+
+    /**
+     * Waits until the standby JVM restarts will use (not the probe) is ready, its ready line
+     * matching {@code details}; returns its pid.
+     */
+    private String awaitStandby(String details) throws Exception {
+        String pid = awaitLog("standby JVM started \\(pid (\\d+)\\)");
+        awaitLog("standby ready \\(pid " + pid + details);
+        return pid;
     }
 
     private String[] await(String message) throws Exception {

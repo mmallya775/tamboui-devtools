@@ -103,7 +103,10 @@ final class Standby {
                 Runtime.getRuntime().halt(1);
             }
             if (!link.released()) {
-                log.info("standby ready (" + plan.classes.size() + " classes"
+                // The probe (whose output is checked, never released) prepares from whatever finished
+                // run there is, often none: say so, it is not the standby restarts will use.
+                log.info((probe ? "standby probe ready (pid " : "standby ready (pid ")
+                        + ProcessHandle.current().pid() + ", " + plan.classes.size() + " classes"
                         + (plan.initialize ? "" : ", not initialized: " + plan.why) + ")");
                 // The supervisor discards a standby that initialized classes, should the run it
                 // followed change settings later on.
@@ -174,7 +177,10 @@ final class Standby {
             verdict = "unknown";
         }
         boolean initialize = verdict.equals(SessionLayout.SETTINGS_UNCHANGED);
-        return new Plan(read(log), initialize, initialize ? "" : "the app changed " + verdict.replace('\n', ' '));
+        String why = verdict.equals("unknown")
+                ? "no run has said whether it changed settings"
+                : "the app changed " + verdict.replace('\n', ' ');
+        return new Plan(read(log), initialize, initialize ? "" : why);
     }
 
     /** Class names from an {@code -Xlog:class+init} file, in initialization order. */
