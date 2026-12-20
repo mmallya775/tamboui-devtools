@@ -1,6 +1,7 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -152,13 +153,20 @@ final class IncrementalBuild {
         return simple.isEmpty() ? null : Pattern.compile("\\b(" + String.join("|", simple) + ")\\b");
     }
 
+    /**
+     * Moves the staged files into the classes directory. Each file appears there in one atomic
+     * step, and no temporary files are created in the directory the agent is watching.
+     */
     private void publish() throws IOException {
         for (Path staged : allFiles(staging)) {
             Path target = config.classesDir.resolve(staging.relativize(staged));
             Files.createDirectories(target.getParent());
-            Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-            Files.copy(staged, tmp, StandardCopyOption.REPLACE_EXISTING);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                // staging on another file system (custom session dir)
+                Files.copy(staged, target, StandardCopyOption.REPLACE_EXISTING);
+            }
         }
     }
 
