@@ -5,6 +5,7 @@ import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Kind;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Node;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Ref;
 import java.io.ByteArrayInputStream;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
@@ -841,7 +842,13 @@ final class StateMerger {
 
     private Object deserialize(byte[] bytes) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
-            return in.readObject(); // JDK value classes only, see StateCapture
+            // The bytes come from a file: only JDK value classes (see StateCapture) may be created.
+            in.setObjectInputFilter(info -> info.serialClass() == null
+                    ? ObjectInputFilter.Status.UNDECIDED
+                    : StateCapture.isValueClass(info.serialClass())
+                            ? ObjectInputFilter.Status.ALLOWED
+                            : ObjectInputFilter.Status.REJECTED);
+            return in.readObject();
         }
     }
 

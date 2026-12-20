@@ -540,4 +540,46 @@ class StateMergerTest {
         assertEquals(List.of(fresh.b, fresh.a), new ArrayList<>(fresh.sorted), "sorted by the new name");
         assertSame(fresh.b, fresh.queue.peek());
     }
+
+    static final class Gadget implements java.io.Serializable {
+        static volatile boolean readObjectRan;
+
+        private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException {
+            in.defaultReadObject();
+            readObjectRan = true;
+        }
+    }
+
+    @Test
+    void valuesFromTheFileAreOnlyDeserializedAsJdkValueClasses() throws IOException {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        old.value = LocalDate.of(2026, 1, 2);
+        StateSnapshot last = snap(old);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+            out.writeObject(new Gadget());
+        }
+        // a tampered file: the value's bytes are replaced by another serialized class
+        last.nodes.stream().filter(n -> n.kind == StateSnapshot.Kind.VALUE).forEach(n -> n.bytes = bytes.toByteArray());
+
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value);
+        assertTrue(!Gadget.readObjectRan, "no readObject of a class outside the JDK value classes runs");
+
+        for (Object value : List.of(
+                new StringBuilder("abc"),
+                java.util.BitSet.valueOf(new long[] {5}),
+                java.util.Locale.CANADA_FRENCH,
+                java.time.ZonedDateTime.of(2026, 1, 2, 3, 4, 5, 0, java.time.ZoneId.of("Europe/Paris")),
+                new java.math.BigInteger("123456789012345678901234567890"),
+                java.net.URI.create("https://example.com/a"),
+                java.util.UUID.randomUUID())) {
+            old.value = value;
+            Holder restored = new Holder();
+            restore(base, snap(old), restored);
+            assertEquals(value.toString(), String.valueOf(restored.value), "JDK value classes are still restored");
+        }
+    }
 }

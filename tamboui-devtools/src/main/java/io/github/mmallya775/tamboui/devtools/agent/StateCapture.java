@@ -92,6 +92,28 @@ final class StateCapture {
             "java.lang.StringBuilder",
             "java.lang.StringBuffer");
 
+    /**
+     * Whether a class may appear in the serialized bytes of a {@link Kind#VALUE} node: the value
+     * classes themselves, and what their serial forms contain.
+     */
+    static boolean isValueClass(Class<?> type) {
+        while (type.isArray()) {
+            type = type.getComponentType();
+        }
+        if (type.isPrimitive()) {
+            return true;
+        }
+        if (!isJdk(type)) {
+            return false;
+        }
+        String name = type.getName();
+        return name.startsWith("java.time.")
+                || JDK_VALUES.contains(name)
+                || name.equals("java.lang.Number")
+                || name.equals("java.lang.Enum")
+                || name.equals("java.lang.String");
+    }
+
     private static final ClassValue<Kind> KINDS = new ClassValue<>() {
         @Override
         protected Kind computeValue(Class<?> type) {
