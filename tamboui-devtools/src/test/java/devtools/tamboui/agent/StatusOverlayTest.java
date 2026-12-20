@@ -35,8 +35,9 @@ class StatusOverlayTest {
         overlay.pollStatus();
         assertTrue(render(overlay, 60, 3).contains("compile error: App.java:12: cannot find symbol"));
 
+        java.nio.file.attribute.FileTime stamp = Files.getLastModifiedTime(status);
         Files.writeString(status, "OK\n");
-        Files.setLastModifiedTime(status, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 5_000));
+        Files.setLastModifiedTime(status, stamp); // same timestamp, as on coarse file systems
         overlay.pollStatus();
         assertEquals("", render(overlay, 60, 3).strip());
     }

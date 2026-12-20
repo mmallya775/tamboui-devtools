@@ -37,7 +37,7 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
     private volatile String swapText;
     private volatile long swapUntil;
     private volatile String errorText;
-    private long statusStamp = -1;
+    private String statusText;
 
     private StatusOverlay(Path statusFile) {
         this.statusFile = statusFile;
@@ -116,18 +116,18 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
 
     void pollStatus() {
         try {
-            long stamp = Files.isRegularFile(statusFile) ? Files.getLastModifiedTime(statusFile).toMillis() : 0;
-            if (stamp == statusStamp) {
+            // Compare contents, not timestamps: an error and its fix can be written within the
+            // timestamp granularity of the file system (1-2 s on some), which hid the fix.
+            String text = Files.isRegularFile(statusFile) ? Files.readString(statusFile) : "";
+            if (text.equals(statusText)) {
                 return;
             }
-            statusStamp = stamp;
+            statusText = text;
             String newError = null;
-            if (stamp != 0) {
-                List<String> lines = Files.readAllLines(statusFile);
-                if (!lines.isEmpty() && lines.getFirst().equals("ERROR")) {
-                    String detail = lines.size() > 1 ? lines.get(1) : "see " + SessionLayout.LOG_FILE;
-                    newError = " ✗ compile error: " + detail + " ";
-                }
+            List<String> lines = text.lines().toList();
+            if (!lines.isEmpty() && lines.getFirst().equals("ERROR")) {
+                String detail = lines.size() > 1 && !lines.get(1).isBlank() ? lines.get(1) : "see " + SessionLayout.LOG_FILE;
+                newError = " ✗ compile error: " + detail + " ";
             }
             if (!java.util.Objects.equals(newError, errorText)) {
                 errorText = newError;
