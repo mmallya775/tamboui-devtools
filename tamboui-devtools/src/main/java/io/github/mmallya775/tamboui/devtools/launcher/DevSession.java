@@ -48,6 +48,9 @@ public final class DevSession {
     private final SourceCompiler compiler;
     private final IncrementalBuild build;
     private boolean processorHintGiven;
+    private StandbyJvm standby;
+    private volatile List<String> lastCommand;
+    private boolean resourcesChanged;
 
     /**
      * @param config  session configuration
@@ -119,6 +122,19 @@ public final class DevSession {
                         this::onSourcesChanged,
                         e -> log.info("handling a change failed: " + e))
                 .start()) {
+            if (config.standby) {
+                String conflict = StandbyJvm.conflictingOption(config.jvmArgs);
+                if (conflict != null) {
+                    log.info("no standby JVM for restarts: two JVMs at once can't both use " + conflict);
+                } else if (!JavaRuntime.isHotSpot(config.javaExecutable)) {
+                    log.info("no standby JVM for restarts: " + config.javaExecutable + " is not a HotSpot JVM");
+                } else {
+                    // Its news is never worth interrupting the user for: the session log only.
+                    standby = new StandbyJvm(
+                            config.sessionDir,
+                            DevLog.fileOnly(config.sessionDir.resolve(SessionLayout.LOG_FILE), "dev"));
+                }
+            }
             Thread warmUp = build.warmUp();
             if (build.runsAnnotationProcessors()) {
                 // Let processors load (and print any JDK warnings) before the app owns the terminal.
@@ -149,6 +165,9 @@ public final class DevSession {
             }
             return exitCode;
         } finally {
+            if (standby != null) {
+                standby.close();
+            }
             Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.STATE_FILE));
             Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.APP_STATE_FILE));
             try {
@@ -166,18 +185,73 @@ public final class DevSession {
         command.add(config.mainClass);
         command.addAll(config.appArgs);
 
-        ProcessBuilder builder = new ProcessBuilder(command)
-                .directory(config.workingDir.toFile())
-                .inheritIO();
-        builder.environment().putAll(config.environment);
         appRunning = true;
         try {
-            process = builder.start();
-            log.info("app started (pid " + process.pid() + ")");
-            return process.waitFor();
+            Process started = standby != null ? standby.take(lastRunChangedSettings()) : null;
+            if (started != null) {
+                log.info("app started (pid " + started.pid() + ") in the standby JVM");
+            } else {
+                started = processBuilder(command).inheritIO().start();
+                log.info("app started (pid " + started.pid() + ")");
+            }
+            process = started;
+            lastCommand = command;
+            if (standby != null) {
+                standby.prepare(command, this::processBuilder, started.pid());
+            }
+            int exitCode = started.waitFor();
+            keepClassInitLog(started.pid());
+            return exitCode;
         } finally {
             appRunning = false;
             process = null;
+        }
+    }
+
+    /** Whether the last finished run reported changed JVM-wide settings (or nothing at all). */
+    private boolean lastRunChangedSettings() {
+        try {
+            return !Files.readString(config.sessionDir.resolve(SessionLayout.CLASS_INIT_SETTINGS))
+                    .strip()
+                    .equals(SessionLayout.SETTINGS_UNCHANGED);
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    private ProcessBuilder processBuilder(List<String> command) {
+        ProcessBuilder builder = new ProcessBuilder(command).directory(config.workingDir.toFile());
+        builder.environment().putAll(config.environment);
+        return builder;
+    }
+
+    /**
+     * The finished run's class-init log becomes the one standby JVMs prepare from, until a newer run
+     * is far enough along to be followed itself.
+     */
+    private void keepClassInitLog(long pid) {
+        if (standby == null) {
+            return;
+        }
+        try {
+            Path runLog = config.sessionDir.resolve(SessionLayout.classInitLog(pid));
+            Path settings = config.sessionDir.resolve(SessionLayout.classInitSettings(pid));
+            Path keptSettings = config.sessionDir.resolve(SessionLayout.CLASS_INIT_SETTINGS);
+            if (Files.exists(runLog) && Files.size(runLog) > 0) {
+                Files.move(
+                        runLog,
+                        config.sessionDir.resolve(SessionLayout.CLASS_INIT_LOG),
+                        StandardCopyOption.REPLACE_EXISTING);
+                if (Files.exists(settings)) {
+                    Files.move(settings, keptSettings, StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.deleteIfExists(keptSettings); // unknown: standby JVMs won't initialize
+                }
+            }
+            Files.deleteIfExists(runLog);
+            Files.deleteIfExists(settings);
+        } catch (IOException e) {
+            // no log (the run did not get far): keep the previous one
         }
     }
 
@@ -189,6 +263,11 @@ public final class DevSession {
         if (config.fastStartup) {
             args.add("-XX:TieredStopAtLevel=1");
             args.add("-Xshare:auto");
+        }
+        if (standby != null) {
+            // Which classes the run initializes, in order: the next standby JVM prepares the same.
+            args.add("-Xlog:class+init=info:file=\"" + config.sessionDir.resolve(SessionLayout.CLASS_INIT_LOG_PATTERN)
+                    + "\":none:filecount=0");
         }
         args.add("-javaagent:" + agentJar + "=" + config.sessionDir);
         // Lets DevState restore values of classes edited since they were saved (see DevState).
@@ -218,8 +297,11 @@ public final class DevSession {
                     .append('"')
                     .append(System.lineSeparator());
         }
+        // Written atomically: a standby JVM may be reading it right now.
         Path file = config.sessionDir.resolve("jvm.args");
-        Files.writeString(file, out, argFileCharset(out, System.getProperty("sun.jnu.encoding")));
+        Path tmp = config.sessionDir.resolve("jvm.args.tmp");
+        Files.writeString(tmp, out, argFileCharset(out, System.getProperty("sun.jnu.encoding")));
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         return file;
     }
 
@@ -250,6 +332,15 @@ public final class DevSession {
                 SessionLayout.STATUS_FILE,
                 SessionLayout.LOG_FILE)) {
             Files.deleteIfExists(config.sessionDir.resolve(stale));
+        }
+        try (var files = Files.list(config.sessionDir)) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString();
+                // Logs of runs of an earlier session; the last finished one (class-init.log) is kept.
+                if (name.startsWith("class-init-")) {
+                    Files.deleteIfExists(file);
+                }
+            }
         }
         Properties p = new Properties();
         p.setProperty(SessionLayout.KEY_CLASSES_DIRS, String.join(File.pathSeparator, watchedClassesDirs()));
@@ -287,6 +378,7 @@ public final class DevSession {
     // ------------------------------------------------------------------ change handling
 
     void onSourcesChanged(List<FileChange> changes) {
+        resourcesChanged = false;
         List<Path> saved = new ArrayList<>();
         List<Path> removed = new ArrayList<>();
         boolean anyChange = false;
@@ -307,6 +399,11 @@ public final class DevSession {
             } else {
                 syncResource(change);
                 anyChange = true;
+                if (standby != null) {
+                    // Its libraries may have read the old resource (a logging config, say).
+                    standby.discard();
+                    resourcesChanged = true;
+                }
             }
         }
         if (!saved.isEmpty() || !removed.isEmpty()) {
@@ -318,6 +415,12 @@ public final class DevSession {
             anyChange = true;
         } else if (anyChange) {
             AgentPoke.poke(config.sessionDir);
+        }
+        if (resourcesChanged) {
+            Process running = process;
+            if (running != null && lastCommand != null) {
+                standby.prepare(lastCommand, this::processBuilder, running.pid());
+            }
         }
         if (anyChange && !appRunning) {
             relaunch.release();
@@ -407,6 +510,9 @@ public final class DevSession {
     }
 
     private void destroyChild() {
+        if (standby != null) {
+            standby.close();
+        }
         Process p = process;
         if (p != null && p.isAlive()) {
             p.destroy(); // SIGTERM: lets TamboUI's shutdown hook restore the terminal

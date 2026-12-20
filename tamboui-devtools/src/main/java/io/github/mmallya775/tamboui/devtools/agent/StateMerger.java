@@ -525,17 +525,30 @@ final class StateMerger {
                 Node ci = current.node(cr);
                 Node li = last.node(lr);
                 Object paired = objectFor.get(li.id);
-                if (ci.kind == Kind.OBJECT && sameShape(ci, li) && (paired == null || paired == live.get(ci.id))) {
+                boolean inPlace = ci.kind == Kind.OBJECT || ci.kind == Kind.RECORD;
+                if (inPlace && sameShape(ci, li) && (paired == null || paired == live.get(ci.id))) {
                     Node bi =
                             b != null && i < b.items.size() && b.items.get(i) instanceof Ref br ? base.node(br) : null;
-                    mergeObject(ci, li, bi != null && sameShape(ci, bi) ? bi : null);
-                    items.add(live.get(ci.id));
+                    items.add(mergeElement(ci, li, bi != null && sameShape(ci, bi) ? bi : null));
                     continue;
                 }
             }
             items.add(materialize(lv));
         }
         return items;
+    }
+
+    /**
+     * This run's element merged with the last run's: an object is updated in place, a record (which
+     * can't be) is rebuilt with the merged components where they differ.
+     */
+    private Object mergeElement(Node c, Node l, Node b) {
+        if (c.kind == Kind.RECORD) {
+            Object r = mergeRecord(c, l, b);
+            return r == KEEP ? live.get(c.id) : r;
+        }
+        mergeObject(c, l, b);
+        return live.get(c.id);
     }
 
     private List<Object> mergedMapItems(Node c, Node l) throws Unrestorable {
@@ -549,9 +562,8 @@ final class StateMerger {
             if (cv instanceof Ref cr && lv instanceof Ref lr) {
                 Node ci = current.node(cr);
                 Node li = last.node(lr);
-                if (ci.kind == Kind.OBJECT && sameShape(ci, li)) {
-                    mergeObject(ci, li, null);
-                    items.add(live.get(ci.id));
+                if ((ci.kind == Kind.OBJECT || ci.kind == Kind.RECORD) && sameShape(ci, li)) {
+                    items.add(mergeElement(ci, li, null));
                     continue;
                 }
             }

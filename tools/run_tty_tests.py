@@ -14,6 +14,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 TESTS = {
     "smoke": ["tty_smoke_test.py"],
     "state": ["tty_state_test.py"],
+    "gradle": ["tty_gradle_test.py"],  # skipped without Gradle: set GRADLE, or put gradle on the PATH
 }
 
 

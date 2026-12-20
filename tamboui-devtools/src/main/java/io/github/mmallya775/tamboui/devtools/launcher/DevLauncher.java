@@ -88,6 +88,7 @@ public final class DevLauncher {
                 case "--no-restore-state" -> b.restoreState(false);
                 case "--no-resource-restart" -> b.restartOnResourceChange(false);
                 case "--no-fast-startup" -> b.fastStartup(false);
+                case "--no-standby" -> b.standby(false);
                 default -> throw new IllegalArgumentException("unknown option " + a);
             }
         }
@@ -164,6 +165,7 @@ public final class DevLauncher {
               --no-restore-state        do not carry the app's state across restarts
               --no-resource-restart     do not restart when resources change
               --no-fast-startup         do not add startup-oriented JVM flags
+              --no-standby              do not keep the next app JVM prepared for restarts
             """;
     }
 }

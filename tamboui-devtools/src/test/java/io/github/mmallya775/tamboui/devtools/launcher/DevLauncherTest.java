@@ -24,6 +24,7 @@ class DevLauncherTest {
             "-Xmx256m",
             "--no-hotswap",
             "--no-restore-state",
+            "--no-standby",
             "--",
             "--verbose",
             "file.txt"
@@ -34,8 +35,15 @@ class DevLauncherTest {
         assertEquals("25", c.release);
         assertFalse(c.hotswap);
         assertFalse(c.restoreState);
+        assertFalse(c.standby);
         assertEquals(Path.of("build/tamboui-dev").toAbsolutePath(), c.sessionDir());
         assertEquals(List.of(Path.of("build/classes").toAbsolutePath()), c.runtimeClasspath);
+    }
+
+    @Test
+    void keepsAStandbyJvmByDefaultExceptOnWindows() {
+        DevConfig c = DevLauncher.parse(new String[] {"--main", "a.B", "--classes", "x"});
+        assertEquals(!DevConfig.isWindows(), c.standby);
     }
 
     @Test
