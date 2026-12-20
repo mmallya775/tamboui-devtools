@@ -132,6 +132,42 @@ class DevStateTest {
         }
     }
 
+    static final class WithThread implements Serializable {
+        int value = 1;
+        Object worker = new Thread(() -> {}); // not serializable
+    }
+
+    static final class Exploding implements Serializable {
+        private void writeObject(java.io.ObjectOutputStream out) {
+            throw new IllegalStateException("boom");
+        }
+    }
+
+    @Test
+    void aValueThatCantBeSavedIsLoggedAndTheOthersAreStillSaved() throws Exception {
+        System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
+        DevState.retain("threaded", WithThread::new);
+        DevState.retain("exploding", Exploding::new);
+        Counter counter = DevState.retain("counter", Counter::new);
+        counter.value = 5;
+        java.io.PrintStream err = System.err;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(captured, true));
+        try {
+            DevState.save();
+        } finally {
+            System.setErr(err);
+        }
+        assertEquals("", captured.toString(), "nothing is written to the app's terminal");
+        String log = Files.readString(session.resolve(SessionLayout.LOG_FILE));
+        assertTrue(log.contains("'threaded'") && log.contains("java.lang.Thread"), log);
+        assertTrue(log.contains("'exploding'") && log.contains("boom"), log);
+
+        simulateRestart();
+        assertEquals(5, DevState.retain("counter", Counter::new).value);
+        assertEquals(1, DevState.retain("threaded", WithThread::new).value, "falls back to the initial value");
+    }
+
     private static Serializable newInstance(ClassLoader loader) {
         try {
             return (Serializable) loader.loadClass("s.State").getConstructor().newInstance();

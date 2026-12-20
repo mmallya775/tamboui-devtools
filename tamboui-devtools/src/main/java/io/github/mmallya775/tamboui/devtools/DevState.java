@@ -1,5 +1,6 @@
 package io.github.mmallya775.tamboui.devtools;
 
+import io.github.mmallya775.tamboui.devtools.internal.DevLog;
 import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -127,12 +128,14 @@ public final class DevState {
             // Keep values of keys not retained (yet) in this run, so they are not lost either.
             Map<String, byte[]> out = new HashMap<>(restored == null ? Map.of() : restored);
             for (Map.Entry<String, Object> e : live.entrySet()) {
-                byte[] bytes = serialize(e.getValue());
+                byte[] bytes = serialize(session, e.getKey(), e.getValue());
                 if (bytes != null) {
                     out.put(e.getKey(), bytes);
+                } else {
+                    out.remove(e.getKey());
                 }
             }
-            write(session.resolve(SessionLayout.STATE_FILE), out);
+            write(session, out);
         }
     }
 
@@ -162,32 +165,48 @@ public final class DevState {
         }
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file))) {
             return new HashMap<>((Map<String, byte[]>) in.readObject());
-        } catch (IOException | ClassNotFoundException | ClassCastException e) {
+        } catch (IOException | ClassNotFoundException | RuntimeException e) {
             return new HashMap<>();
         }
     }
 
-    private static void write(Path file, Map<String, byte[]> values) {
+    private static void write(Path session, Map<String, byte[]> values) {
+        Path file = session.resolve(SessionLayout.STATE_FILE);
         try {
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
             try (ObjectOutputStream out = new ObjectOutputStream(Files.newOutputStream(tmp))) {
                 out.writeObject(new HashMap<>(values));
             }
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException e) {
-            System.err.println("[tamboui-devtools] could not save DevState: " + e);
+        } catch (IOException | RuntimeException e) {
+            log(session, "could not save DevState: " + e);
         }
     }
 
-    private static byte[] serialize(Object value) {
+    /** The value's serialized form, or null (logged) if it can't be serialized. */
+    private static byte[] serialize(Path session, String key, Object value) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
             out.writeObject(value);
-        } catch (IOException e) {
-            System.err.println("[tamboui-devtools] DevState value not serializable: " + e);
+        } catch (Exception | StackOverflowError e) {
+            // Any failure, also of the app's own writeObject: the other values are still saved.
+            log(
+                    session,
+                    "DevState value '" + key + "' not saved, the next run starts from its initial value: "
+                            + (e instanceof java.io.NotSerializableException
+                                    ? "not serializable: " + e.getMessage()
+                                    : e));
             return null;
         }
         return bytes.toByteArray();
+    }
+
+    /**
+     * Writes to the session log. Never to the console: the app may still own the terminal (save()
+     * runs in a shutdown hook, and apps may call it while running).
+     */
+    private static void log(Path session, String message) {
+        DevLog.fileOnly(session.resolve(SessionLayout.LOG_FILE), "state").info(message);
     }
 
     @SuppressWarnings("unchecked")
