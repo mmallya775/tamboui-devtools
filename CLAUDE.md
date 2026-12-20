@@ -26,6 +26,7 @@ python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
 python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
+python3 tools/chaos.py              # seeded random dev session, ~40 s (--seed N --steps N --mode, --memory N)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -51,6 +52,12 @@ python3 tools/compat_matrix.py      # unit tests against other TamboUI releases 
   handling. They share `tools/ttylib.py` (a dev session on a temporary copy of an example, read
   through the pyte emulator); `KEEP_WORK=1` keeps the copy and its `dev.log`. They need only
   Python 3 and pyte, and CI runs them on Linux (`.github/workflows/ci.yml`).
+- `tools/chaos.py` plays a long, seeded random dev session on `tools/chaos-app` (key presses,
+  resizes, swappable and structural edits, new/deleted/renamed classes, compile errors, throwing
+  render code, editor-style saves, crashes, stylesheet edits) and checks the screen, the kept
+  state and the reload decision after every step. Run a few hundred steps with new seeds after
+  changes to swapping, state restore or the supervisor; a failure prints the seed and the steps
+  to repeat it. `--memory N` measures heap, metaspace and classes over N hot swaps.
 
 ## Layout
 
@@ -118,6 +125,7 @@ tools/tty_state_test.py               pseudo-terminal test: state kept across ho
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
 tools/compat_matrix.py                tests against other TamboUI versions
+tools/chaos.py, tools/chaos-app/      seeded random dev-session test and the app it edits
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
@@ -304,3 +312,6 @@ Contributions are accepted under the project's [MIT license](LICENSE).
   classes (they change the nest attributes, which HotSpot can't redefine). Added fields might be
   done by keeping their values in a side table, rewriting field accesses in the companion.
 - Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
+- Every hot swap leaves ~30 KB of metaspace behind (the JVM keeps old class versions, and each
+  lambda call site links a new class), about 30 MB per 1,000 swaps (`tools/chaos.py --memory`);
+  the heap stays flat. A restart frees it.
