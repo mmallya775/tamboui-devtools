@@ -4,6 +4,9 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
@@ -48,13 +51,48 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
         }
     }
 
+    /**
+     * Calls {@link AutoRestore#runStarting} at the start of {@code run(EventHandler, Renderer)}, so the
+     * app's state can be restored before the first frame.
+     */
+    static final class RunEntryHook {
+
+        static final String METHOD = "run";
+        static final MethodTypeDesc RUN = MethodTypeDesc.of(
+                ConstantDescs.CD_void,
+                ClassDesc.of("dev.tamboui.tui.EventHandler"),
+                ClassDesc.of("dev.tamboui.tui.Renderer"));
+        private static final MethodTypeDesc STARTING = MethodTypeDesc.of(
+                ConstantDescs.CD_void, ConstantDescs.CD_Object, ConstantDescs.CD_Object, ConstantDescs.CD_Object);
+
+        static final ClassTransform TRANSFORM = ClassTransform.transformingMethodBodies(
+                method -> method.methodName().equalsString(METHOD)
+                        && method.methodTypeSymbol().equals(RUN),
+                new CodeTransform() {
+                    @Override
+                    public void atStart(CodeBuilder code) {
+                        code.aload(0);
+                        code.aload(1);
+                        code.aload(2);
+                        code.invokestatic(ClassDesc.of(AutoRestore.class.getName()), "runStarting", STARTING);
+                    }
+
+                    @Override
+                    public void accept(CodeBuilder code, CodeElement element) {
+                        code.with(element);
+                    }
+                });
+
+        private RunEntryHook() {}
+    }
+
     static byte[] instrument(byte[] bytes, ClassLoader loader) {
         ClassHierarchyResolver resolver = ClassHierarchyResolver.defaultResolver()
                 .orElse(ClassHierarchyResolver.ofResourceParsing(
                         loader != null ? loader : ClassLoader.getSystemClassLoader()));
         ClassFile cf = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver));
         ClassModel model = cf.parse(bytes);
-        return cf.transformClass(
+        byte[] registering = cf.transformClass(
                 model,
                 ClassTransform.transformingMethodBodies(
                         method -> method.methodName().equalsString(ConstantDescs.INIT_NAME), (code, element) -> {
@@ -64,5 +102,6 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
                             }
                             code.with(element);
                         }));
+        return cf.transformClass(cf.parse(registering), RunEntryHook.TRANSFORM);
     }
 }

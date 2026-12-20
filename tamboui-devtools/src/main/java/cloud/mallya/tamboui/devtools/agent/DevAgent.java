@@ -62,6 +62,7 @@ public final class DevAgent {
             return;
         }
         swapper = new HotSwapper(inst);
+        AutoRestore.install(session, config.restoreState(), log);
         inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
 

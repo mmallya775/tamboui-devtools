@@ -1,0 +1,350 @@
+package cloud.mallya.tamboui.devtools.agent;
+
+import cloud.mallya.tamboui.devtools.agent.StateSnapshot.EnumValue;
+import cloud.mallya.tamboui.devtools.agent.StateSnapshot.Kind;
+import cloud.mallya.tamboui.devtools.agent.StateSnapshot.Node;
+import cloud.mallya.tamboui.devtools.agent.StateSnapshot.Ref;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Takes a {@link StateSnapshot} of everything reachable from some root objects, by reflection.
+ * <p>
+ * Application objects are copied field by field (static and {@code transient} fields are left
+ * out). Lambdas and method references are entered through the values they captured. JDK
+ * collections, arrays, records, enums, strings, boxed primitives and a few immutable JDK value
+ * types are copied by content. Infrastructure is not entered: the terminal and the runner, threads,
+ * executors, streams, locks, class loaders, references, other JDK internals, CSS and per-frame
+ * registries of TamboUI, and DevTools itself. Those become {@link Kind#OPAQUE} nodes, which are
+ * never restored.
+ */
+final class StateCapture {
+
+    /** Graphs larger than this are not captured at all (restoring them would not be quick). */
+    static final int MAX_NODES = 250_000;
+
+    /** Class names (exact, or prefix when ending in '.') whose objects are infrastructure. */
+    private static final List<String> EXCLUDED_NAMES = List.of(
+            "dev.tamboui.tui.TuiRunner",
+            "dev.tamboui.tui.InlineTuiRunner",
+            "dev.tamboui.tui.RenderClock",
+            "dev.tamboui.tui.bindings.",
+            "dev.tamboui.terminal.",
+            "dev.tamboui.backend.",
+            "dev.tamboui.buffer.",
+            "dev.tamboui.css.",
+            "dev.tamboui.tfx.",
+            "dev.tamboui.style.DefaultStyledAreaRegistry",
+            "dev.tamboui.style.NoopStyledAreaRegistry",
+            "dev.tamboui.toolkit.element.ElementRegistry",
+            "dev.tamboui.toolkit.element.DefaultRenderContext",
+            "dev.tamboui.toolkit.event.EventRouter");
+
+    /** Interfaces / classes whose instances are infrastructure, wherever they come from. */
+    private static final List<Class<?>> EXCLUDED_TYPES = List.of(
+            Thread.class,
+            ThreadGroup.class,
+            ClassLoader.class,
+            Class.class,
+            java.util.concurrent.Executor.class,
+            java.util.concurrent.Future.class,
+            java.util.concurrent.locks.Lock.class,
+            java.util.concurrent.locks.ReadWriteLock.class,
+            java.util.concurrent.locks.Condition.class,
+            java.io.Closeable.class,
+            java.lang.ref.Reference.class,
+            java.util.WeakHashMap.class,
+            Process.class,
+            ProcessHandle.class,
+            java.util.Timer.class,
+            java.lang.reflect.AccessibleObject.class,
+            java.lang.invoke.MethodHandle.class);
+
+    /** Immutable JDK classes (outside java.time) copied as serialized values. */
+    private static final Set<String> JDK_VALUES = Set.of(
+            "java.math.BigDecimal",
+            "java.math.BigInteger",
+            "java.util.UUID",
+            "java.util.Locale",
+            "java.util.Currency",
+            "java.util.Date",
+            "java.util.BitSet",
+            "java.net.URI",
+            "java.io.File",
+            "java.lang.StringBuilder",
+            "java.lang.StringBuffer");
+
+    private static final ClassValue<Kind> KINDS = new ClassValue<>() {
+        @Override
+        protected Kind computeValue(Class<?> type) {
+            return classify(type);
+        }
+    };
+
+    private static final ClassValue<Map<String, Field>> FIELDS = new ClassValue<>() {
+        @Override
+        protected Map<String, Field> computeValue(Class<?> type) {
+            return fieldTable(type);
+        }
+    };
+
+    final StateSnapshot snapshot = new StateSnapshot();
+
+    /** The captured object of every node, by node id. */
+    final List<Object> live = new ArrayList<>();
+
+    private final IdentityHashMap<Object, Ref> ids = new IdentityHashMap<>();
+    private final ArrayDeque<Node> pending = new ArrayDeque<>();
+
+    private StateCapture() {}
+
+    /**
+     * Captures everything reachable from the roots.
+     *
+     * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}
+     */
+    static StateCapture capture(List<?> roots) {
+        StateCapture c = new StateCapture();
+        for (Object root : roots) {
+            c.snapshot.roots.add(c.value(root));
+        }
+        Node n;
+        while ((n = c.pending.poll()) != null) {
+            c.fill(n, c.live.get(n.id));
+        }
+        return c;
+    }
+
+    /** The field table used for both capture and restore, or null when the class can't be entered. */
+    static Map<String, Field> fields(Class<?> type) {
+        return FIELDS.get(type);
+    }
+
+    static Kind kindOf(Class<?> type) {
+        return KINDS.get(type);
+    }
+
+    /** Host class name of a lambda class: {@code com.acme.App$$Lambda/0x...} → {@code com.acme.App}. */
+    static String lambdaHost(Class<?> lambda) {
+        String name = lambda.getName();
+        int i = name.indexOf("$$Lambda");
+        return i < 0 ? name : name.substring(0, i);
+    }
+
+    static boolean isLeaf(Object o) {
+        return o == null
+                || o instanceof String
+                || o instanceof Integer
+                || o instanceof Long
+                || o instanceof Boolean
+                || o instanceof Double
+                || o instanceof Character
+                || o instanceof Float
+                || o instanceof Short
+                || o instanceof Byte;
+    }
+
+    private Object value(Object o) {
+        if (isLeaf(o)) {
+            return o;
+        }
+        if (o instanceof Enum<?> e) {
+            return new EnumValue(e.getDeclaringClass().getName(), e.name());
+        }
+        Ref ref = ids.get(o);
+        if (ref != null) {
+            return ref;
+        }
+        if (snapshot.nodes.size() >= MAX_NODES) {
+            throw new IllegalStateException("state graph has more than " + MAX_NODES + " objects");
+        }
+        Class<?> type = o.getClass();
+        Kind kind = kindOf(type);
+        Node n = snapshot.newNode(kind, kind == Kind.LAMBDA ? lambdaHost(type) : type.getName());
+        ref = new Ref(n.id);
+        ids.put(o, ref);
+        live.add(o);
+        if (kind != Kind.OPAQUE) {
+            pending.add(n);
+        }
+        return ref;
+    }
+
+    private void fill(Node n, Object o) {
+        try {
+            switch (n.kind) {
+                case OBJECT, RECORD, LAMBDA -> {
+                    for (Map.Entry<String, Field> f : fields(o.getClass()).entrySet()) {
+                        n.fields.put(f.getKey(), value(f.getValue().get(o)));
+                    }
+                }
+                case ARRAY -> {
+                    int len = Array.getLength(o);
+                    for (int i = 0; i < len; i++) {
+                        n.items.add(value(Array.get(o, i)));
+                    }
+                }
+                case LIST, SET -> {
+                    for (Object item : ((Collection<?>) o).toArray()) {
+                        n.items.add(value(item));
+                    }
+                }
+                case MAP -> {
+                    for (Map.Entry<?, ?> e : new ArrayList<>(((Map<?, ?>) o).entrySet())) {
+                        n.items.add(value(e.getKey()));
+                        n.items.add(value(e.getValue()));
+                    }
+                }
+                case ATOMIC -> n.items.add(value(atomicGet(o)));
+                case OPTIONAL -> ((Optional<?>) o).ifPresent(v -> n.items.add(value(v)));
+                case VALUE -> n.bytes = serialize(o);
+                case OPAQUE -> {}
+            }
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception | LinkageError e) {
+            // Changed concurrently, or not readable after all: never restore this one.
+            n.kind = Kind.OPAQUE;
+            n.fields.clear();
+            n.items.clear();
+            n.bytes = null;
+        }
+    }
+
+    static Object atomicGet(Object o) {
+        return switch (o) {
+            case AtomicInteger a -> a.get();
+            case AtomicLong a -> a.get();
+            case AtomicBoolean a -> a.get();
+            case AtomicReference<?> a -> a.get();
+            default -> throw new IllegalArgumentException(o.getClass().getName());
+        };
+    }
+
+    private static byte[] serialize(Object o) throws java.io.IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(o);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static Kind classify(Class<?> type) {
+        if (isExcluded(type)) {
+            return Kind.OPAQUE;
+        }
+        if (type.isArray()) {
+            return Kind.ARRAY;
+        }
+        if (type.isHidden()) {
+            return type.getName().contains("$$Lambda") && fields(type) != null ? Kind.LAMBDA : Kind.OPAQUE;
+        }
+        if (Proxy.isProxyClass(type)) {
+            return Kind.OPAQUE;
+        }
+        if (type == AtomicInteger.class
+                || type == AtomicLong.class
+                || type == AtomicBoolean.class
+                || type == AtomicReference.class) {
+            return Kind.ATOMIC;
+        }
+        if (type == Optional.class) {
+            return Kind.OPTIONAL;
+        }
+        if (Map.class.isAssignableFrom(type)) {
+            return Kind.MAP;
+        }
+        if (Set.class.isAssignableFrom(type)) {
+            return Kind.SET;
+        }
+        if (Collection.class.isAssignableFrom(type)) {
+            return Kind.LIST;
+        }
+        if (isJdk(type)) {
+            boolean value = Serializable.class.isAssignableFrom(type)
+                    && (type.getPackageName().startsWith("java.time") || JDK_VALUES.contains(type.getName()));
+            return value ? Kind.VALUE : Kind.OPAQUE;
+        }
+        for (Class<?> s = type.getSuperclass(); s != null; s = s.getSuperclass()) {
+            if (s != Object.class && s != Record.class && isJdk(s)) {
+                return Kind.OPAQUE; // state partly inside JDK internals
+            }
+        }
+        if (fields(type) == null) {
+            return Kind.OPAQUE;
+        }
+        return type.isRecord() ? Kind.RECORD : Kind.OBJECT;
+    }
+
+    static boolean isJdk(Class<?> type) {
+        ClassLoader loader = type.getClassLoader();
+        return loader == null || loader == ClassLoader.getPlatformClassLoader();
+    }
+
+    private static boolean isExcluded(Class<?> type) {
+        Class<?> named = type.isArray() ? type.getComponentType() : type;
+        String name = named.getName();
+        for (String excluded : EXCLUDED_NAMES) {
+            if (excluded.endsWith(".") ? name.startsWith(excluded) : name.equals(excluded)) {
+                return true;
+            }
+        }
+        if (name.startsWith("cloud.mallya.tamboui.devtools.") && isOwn(named)) {
+            return true; // DevTools itself, e.g. the status badge
+        }
+        for (Class<?> excluded : EXCLUDED_TYPES) {
+            if (excluded.isAssignableFrom(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOwn(Class<?> type) {
+        try {
+            var own = StateCapture.class.getProtectionDomain().getCodeSource();
+            var other = type.getProtectionDomain().getCodeSource();
+            return own == null || other == null || own.getLocation().equals(other.getLocation());
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    private static Map<String, Field> fieldTable(Class<?> type) {
+        Map<String, Field> table = new LinkedHashMap<>();
+        try {
+            for (Class<?> c = type; c != null && c != Object.class && c != Record.class; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    int mod = f.getModifiers();
+                    if (Modifier.isStatic(mod) || Modifier.isTransient(mod)) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    String key = table.containsKey(f.getName()) ? c.getName() + "." + f.getName() : f.getName();
+                    table.put(key, f);
+                }
+            }
+        } catch (RuntimeException e) {
+            return null; // InaccessibleObjectException: a class of a module that isn't open
+        }
+        return table;
+    }
+}

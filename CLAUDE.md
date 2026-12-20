@@ -42,7 +42,12 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
     agent/                            runs INSIDE the app JVM
       DevAgent.java                   premain; class changes → swap / restart decision
       HotSwapper.java                 Instrumentation.redefineClasses
-      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>
+      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>,
+                                      and AutoRestore.runStarting(...) at the start of TuiRunner.run
+      AutoRestore.java                state across restarts without app code (public: instrumented code)
+      StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
+      StateSnapshot.java              class-independent graph copy + binary form
+      StateMerger.java                three-way restore (base / last / current) into live objects
       RunnerRegistry.java             weak refs to live TuiRunners (public: called from instrumented code)
       TamboUiBridge.java              repaint / quit / leave error screen (links against TamboUI)
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
@@ -78,12 +83,26 @@ docs/guide.md                         user guide
    - **Swapped:** leave TamboUI's error screen, show the badge, dispatch a `ResizeEvent` to every
      `TuiRunner`. A resize is the one event that always repaints.
    - **Refused, or a resource changed:** write `restart.requested`, call `TuiRunner.quit()`,
-     `System.exit` after 1.5 s at the latest. Shutdown hooks restore the terminal and save
-     `DevState`.
+     `System.exit` after 1.5 s at the latest. Shutdown hooks restore the terminal, save
+     `DevState` and, when the restart marker exists, `app-state.bin` (see below).
 5. When the child exits, the supervisor decides:
    - restart marker present → relaunch;
    - exit code 0 → end the session;
    - anything else → wait for the next good change, then relaunch.
+
+## Automatic state restore
+
+`TuiRunner.run(handler, renderer)` calls `AutoRestore.runStarting` before the first frame. The
+handler and renderer are the roots: lambdas keep what they use in `arg$N` fields. The graph is
+captured there (the *base*: what the code created) and again by a shutdown hook on a restart (the
+*last* state); both go into `app-state.bin`. The next run captures its own fresh graph and
+`StateMerger` writes a *last* value only where *current* still equals *base*, so the developer's
+edits win over old runtime values. All writes are planned first and applied at the end.
+
+- When something is restored that shouldn't be (a cache, a clock value, a per-frame registry of a
+  library), add its class to `StateCapture`'s exclusion list. Apps opt fields out with `transient`.
+- The roots and the run index are matched by position; classes and fields by name.
+- Keep it fast: capture ~1 ms and restore ~5-25 ms for typical apps (logged in `dev.log`).
 
 ## Rules that keep it working
 
@@ -96,7 +115,8 @@ docs/guide.md                         user guide
   loaded lazily, once a `TuiRunner` has registered, so the agent still works in apps that don't
   use TamboUI's runner.
 - **TamboUI internals are used by name.** These are reflection on the `TuiRunner` fields
-  `inErrorState`, `lastError` and `postRenderProcessors`, and the constructor transform. Every use
+  `inErrorState`, `lastError` and `postRenderProcessors`, the constructor and `run` transforms,
+  and the TamboUI class names in `StateCapture`'s exclusion list. Every use
   must fail softly (catch, log, carry on without that feature). After bumping
   `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform) and the smoke
   test.

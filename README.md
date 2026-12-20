@@ -39,24 +39,22 @@ Prefer a Run button? See [one-click start from IntelliJ](docs/guide.md#one-click
 |---|---|
 | Code inside a method: render code, layout, text, colours, event handling | **Applied in place.** The screen repaints and your state stays. |
 | A `static final` constant | The files using it are recompiled too, then applied. |
-| Fields, method signatures, new methods, records, enums, resources | **The app restarts automatically.** |
+| Fields, method signatures, new methods, records, enums, resources | **The app restarts automatically** and comes back on the same screen: data, scroll positions, selections and typed text are restored. |
 | Something that doesn't compile | A badge in the corner shows the error; the app keeps running. |
 
-## Keeping state across restarts (optional)
+## State across restarts
 
-Restarts start your app from scratch. To keep your state, add the small `tamboui-devtools`
-dependency ([see the guide](docs/guide.md#installation)) and wrap the state object:
+You don't need to do anything: after a restart, DevTools copies the previous run's objects into the
+new ones before the first frame. Values you just changed in the code (a title, an initial list) keep
+their new value. [How it works and what isn't restored](docs/guide.md#state-across-restarts).
 
-```java
-AppState state = DevState.retain("app", AppState::new);   // AppState implements Serializable
-```
-
-Outside dev mode this simply returns `new AppState()`, so it's safe to leave in production code.
+For full control over a value, `DevState.retain("app", AppState::new)` keeps it explicitly; see
+the guide.
 
 ## Learn more
 
-- [User guide](docs/guide.md): all options, `DevState` in detail, IntelliJ tips, multi-module
-  projects, Gradle, troubleshooting and how it works.
+- [User guide](docs/guide.md): all options, state restore and `DevState` in detail, IntelliJ tips,
+  multi-module projects, Gradle, troubleshooting and how it works.
 - [examples/counter-app](examples/counter-app): a small app to try it on.
   [stateful-app](examples/stateful-app) and [toolkit-app](examples/toolkit-app) show scroll
   positions, selections, focus and typed text surviving reloads.
