@@ -202,7 +202,7 @@ final class StructuralSwap implements ClassFileTransformer {
                 });
             }
         };
-        return new Batch(definitions, commit, List.of());
+        return new Batch(definitions, commit, List.of("redefined as compiled, without keeping the class shape"));
     }
 
     private static List<HotSwapLinker.Pending> defineCompanion(Class<?> host, Built built) {
@@ -251,6 +251,6 @@ final class StructuralSwap implements ClassFileTransformer {
         if (!a.droppedFields().isEmpty()) {
             parts.add("inlined constants " + a.droppedFields());
         }
-        return simple + ": " + String.join(", ", parts);
+        return "hot swap kept the JVM's class shape: " + simple + ": " + String.join(", ", parts);
     }
 }

@@ -114,7 +114,7 @@ final class HotSwapper {
             return new Result.NeedsRestart("redefinition of " + names + " failed: " + e);
         }
         batch.commit().run();
-        batch.notes().forEach(note -> log.info("hot swap kept the JVM's class shape: " + note));
+        batch.notes().forEach(log::info);
         return new Result.Swapped(names);
     }
 

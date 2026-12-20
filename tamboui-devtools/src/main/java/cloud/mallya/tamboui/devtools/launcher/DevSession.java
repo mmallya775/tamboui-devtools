@@ -151,6 +151,7 @@ public final class DevSession {
         // Lets DevState restore values of classes edited since they were saved (see DevState).
         args.add("--add-opens=java.base/java.io=ALL-UNNAMED");
         args.add("-D" + SessionLayout.SESSION_PROPERTY + "=" + config.sessionDir);
+        args.addAll(JavaRuntime.hotSwapOptions(config.javaExecutable, config.jvmArgs));
         args.addAll(config.jvmArgs);
         args.add("-classpath");
         args.add(String.join(
