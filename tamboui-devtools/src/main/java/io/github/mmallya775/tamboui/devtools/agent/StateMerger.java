@@ -615,7 +615,9 @@ final class StateMerger {
         if (!(a instanceof Ref ra) || !(b instanceof Ref rb)) {
             return Objects.equals(a, b);
         }
-        long key = ((long) ra.id() << 32) | (rb.id() & 0xffffffffL);
+        // Multiplying by an odd constant is a bijection that spreads the bits: the pair itself would
+        // hash to ra ^ rb, the same value for every pair of equal ids, and degrade the memo.
+        long key = (((long) ra.id() << 32) | (rb.id() & 0xffffffffL)) * 0x9E3779B97F4A7C15L;
         Boolean known = memo.get(key);
         if (known != null) {
             return known;
