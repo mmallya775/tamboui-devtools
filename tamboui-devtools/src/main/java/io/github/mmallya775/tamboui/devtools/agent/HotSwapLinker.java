@@ -77,6 +77,45 @@ public final class HotSwapLinker {
                 caller, samName, factoryType, samType, entry(host, key).bridge(), instantiatedType);
     }
 
+    /**
+     * Inserts the frame of a moved method into an exception leaving it, where the JVM left it out
+     * (companions are hidden classes, whose frames stack traces omit). Called from the catch-all
+     * handlers {@code SwapPlanner} adds to moved methods; the frame goes just above the moved
+     * method's callers. Exceptions that weren't created on this call path are left alone.
+     *
+     * @param t          the exception leaving the moved method
+     * @param className  the class the method was written in
+     * @param methodName the method's name
+     * @param fileName   the source file, or null
+     * @param line       the line the exception left from, or -1
+     * @return {@code t}, for the handler to rethrow
+     */
+    public static Throwable restoreFrame(Throwable t, String className, String methodName, String fileName, int line) {
+        try {
+            StackTraceElement[] trace = t.getStackTrace();
+            // Frame 0 is this method; the moved method itself is hidden, so the rest are its callers.
+            StackTraceElement[] here = new Throwable().getStackTrace();
+            int callers = here.length - 1;
+            int at = trace.length - callers;
+            if (callers < 0 || at < 0) {
+                return t;
+            }
+            for (int i = 0; i < callers; i++) {
+                if (!here[i + 1].equals(trace[at + i])) {
+                    return t;
+                }
+            }
+            StackTraceElement[] fixed = new StackTraceElement[trace.length + 1];
+            System.arraycopy(trace, 0, fixed, 0, at);
+            fixed[at] = new StackTraceElement(className, methodName, fileName, line);
+            System.arraycopy(trace, at, fixed, at + 1, callers);
+            t.setStackTrace(fixed);
+        } catch (Throwable ignored) {
+            // never replace the app's exception with one of ours
+        }
+        return t;
+    }
+
     private static Entry entry(Class<?> host, String key) {
         Entry entry;
         synchronized (ENTRIES) {

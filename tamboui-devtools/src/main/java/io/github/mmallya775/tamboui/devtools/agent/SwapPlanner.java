@@ -25,6 +25,7 @@ import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.LabelTarget;
+import java.lang.classfile.instruction.LineNumber;
 import java.lang.classfile.instruction.LookupSwitchInstruction;
 import java.lang.classfile.instruction.SwitchCase;
 import java.lang.classfile.instruction.TableSwitchInstruction;
@@ -97,6 +98,13 @@ final class SwapPlanner {
                     ConstantDescs.CD_Class,
                     ConstantDescs.CD_String,
                     ConstantDescs.CD_MethodType));
+    private static final MethodTypeDesc RESTORE_FRAME = MethodTypeDesc.of(
+            ConstantDescs.CD_Throwable,
+            ConstantDescs.CD_Throwable,
+            ConstantDescs.CD_String,
+            ConstantDescs.CD_String,
+            ConstantDescs.CD_String,
+            ConstantDescs.CD_int);
     private static final String LMF = "java/lang/invoke/LambdaMetafactory";
 
     private SwapPlanner() {}
@@ -528,6 +536,10 @@ final class SwapPlanner {
         Rewriter companionRewriter = new Rewriter(host, a.renames(), index, a.droppedFields(), access);
         Map<MovedMethod, String[]> names = new LinkedHashMap<>();
         Set<String> taken = new HashSet<>();
+        String sourceFile = a.next()
+                .findAttribute(Attributes.sourceFile())
+                .map(f -> f.sourceFile().stringValue())
+                .orElse(null);
         byte[] companion = cf.build(ClassDesc.ofInternalName(companionName), cb -> {
             cb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SYNTHETIC);
             cb.withSuperclass(ConstantDescs.CD_Object);
@@ -540,7 +552,9 @@ final class SwapPlanner {
                         impl,
                         m.companionType(),
                         ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
-                        mb -> mb.transformCode(model.code().orElseThrow(), companionRewriter));
+                        mb -> mb.transformCode(
+                                model.code().orElseThrow(),
+                                companionRewriter.andThen(new FrameRestorer(host, m.name(), sourceFile))));
                 cb.withMethod(
                         bridge,
                         m.companionType(),
@@ -570,6 +584,74 @@ final class SwapPlanner {
         }
         code.invokedynamic(m.callSite());
         code.return_(TypeKind.from(type.returnType()));
+    }
+
+    /**
+     * Gives a moved method its stack frame back. The JVM leaves the frames of hidden classes out of
+     * stack traces, so an exception thrown in a moved method would point at its caller instead of
+     * the line that threw. Every line of the method gets a catch-all handler (after the method's own
+     * handlers, so they keep precedence) that inserts the frame, with that line, into the exception
+     * leaving the method and rethrows it.
+     */
+    private static final class FrameRestorer implements CodeTransform {
+        private record Region(Label start, Label end, int line) {}
+
+        private final String className;
+        private final String methodName;
+        private final String sourceFile;
+        private final List<Region> regions = new ArrayList<>();
+        private Label start;
+        private int line = -1;
+        private boolean code;
+
+        FrameRestorer(String host, String methodName, String sourceFile) {
+            this.className = host.replace('/', '.');
+            this.methodName = methodName;
+            this.sourceFile = sourceFile;
+        }
+
+        @Override
+        public void atStart(CodeBuilder cb) {
+            start = cb.newBoundLabel();
+        }
+
+        @Override
+        public void accept(CodeBuilder cb, CodeElement e) {
+            if (e instanceof LineNumber ln) {
+                close(cb);
+                start = cb.newBoundLabel();
+                line = ln.line();
+            } else if (e instanceof Instruction) {
+                code = true;
+            }
+            cb.with(e);
+        }
+
+        private void close(CodeBuilder cb) {
+            if (code) {
+                regions.add(new Region(start, cb.newBoundLabel(), line));
+                code = false;
+            }
+        }
+
+        @Override
+        public void atEnd(CodeBuilder cb) {
+            close(cb);
+            for (Region r : regions) {
+                Label handler = cb.newBoundLabel();
+                cb.ldc(className);
+                cb.ldc(methodName);
+                if (sourceFile == null) {
+                    cb.aconst_null();
+                } else {
+                    cb.ldc(sourceFile);
+                }
+                cb.loadConstant(r.line());
+                cb.invokestatic(LINKER, "restoreFrame", RESTORE_FRAME);
+                cb.athrow();
+                cb.exceptionCatchAll(r.start(), r.end(), handler);
+            }
+        }
     }
 
     /**

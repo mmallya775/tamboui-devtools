@@ -266,6 +266,35 @@ class StructuralSwapIT {
     }
 
     @Test
+    void exceptionsThrownInAddedMethodsShowTheirFrames() throws Exception {
+        // Methods moved to the companion live in a hidden class, whose frames the JVM leaves out of
+        // stack traces. An exception from new render code must still point at the line that threw.
+        start(view(HANDLER + """
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            public String render() {
+                try {
+                    return check(2);
+                } catch (IllegalStateException e) {
+                    String trace = "";
+                    for (int i = 0; i < 5 && i < e.getStackTrace().length; i++) trace += e.getStackTrace()[i] + ";";
+                    return trace.replace("app.View.", "").replace("View.java:", "");
+                }
+            }
+            private String check(int n) {
+                java.util.function.IntSupplier s = () -> {
+                    if (n == 0) {
+                        throw new IllegalStateException("zero");
+                    }
+                    return n;
+                };
+                return check(n - s.getAsInt() / n);
+            }
+            """), "lambda$check$0(17);check(21);check(21);check(21);render(7); | h");
+    }
+
+    @Test
     void addedFieldStillRestarts() throws Exception {
         start(view(HANDLER + """
             public String render() { return "v1"; }
