@@ -72,6 +72,11 @@ class Session:
     def send(self, keys):
         os.write(self.fd, keys.encode())
 
+    def resize(self, rows, cols):
+        """Resizes the terminal, as a user dragging the window would (the app gets SIGWINCH)."""
+        self.screen.resize(rows, cols)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
     def finish(self, timeout=30):
         """Waits until the session ends by itself; returns its exit code, or None after `timeout`."""
         end = time.monotonic() + timeout

@@ -27,6 +27,7 @@ GRADLE=/path/to/bin/gradle python3 tools/tty_gradle_test.py  # the Gradle flow (
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
 python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
+python3 tools/chaos.py              # seeded random dev session, ~40 s (--seed N --steps N --mode, --memory N)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -52,6 +53,12 @@ python3 tools/compat_matrix.py      # unit tests against other TamboUI releases 
   handling. They share `tools/ttylib.py` (a dev session on a temporary copy of an example, read
   through the pyte emulator); `KEEP_WORK=1` keeps the copy and its `dev.log`. They need only
   Python 3 and pyte, and CI runs them on Linux (`.github/workflows/ci.yml`).
+- `tools/chaos.py` plays a long, seeded random dev session on `tools/chaos-app` (key presses,
+  resizes, swappable and structural edits, new/deleted/renamed classes, compile errors, throwing
+  render code, editor-style saves, crashes, stylesheet edits) and checks the screen, the kept
+  state and the reload decision after every step. Run a few hundred steps with new seeds after
+  changes to swapping, state restore or the supervisor; a failure prints the seed and the steps
+  to repeat it. `--memory N` measures heap, metaspace and classes over N hot swaps.
 
 ## Layout
 
@@ -78,6 +85,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
                                       (and a modifiable post-render processor list), and
                                       AutoRestore.runStarting/runEnded around TuiRunner.run
       AutoRestore.java                state across restarts without app code (public: instrumented code)
+      Standby.java                    standby JVM side: waits in premain, prepares library classes
       StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
       StateSnapshot.java              class-independent graph copy + binary form
       StateMerger.java                three-way restore (base / last / current) into live objects
@@ -87,6 +95,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
     launcher/                         the supervisor
       DevSession.java                 session loop: launch, watch, compile, relaunch
+      StandbyJvm.java                 keeps the next app JVM started and prepared for a restart
       AgentPoke.java                  client side of the PokeServer
       IncrementalBuild.java           staging, API-change detection, dependents, pending failures,
                                       stale classes, routing classes to their module
@@ -121,6 +130,7 @@ tools/tty_gradle_test.py              pseudo-terminal test of the Gradle flow (a
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
 tools/compat_matrix.py                tests against other TamboUI versions
+tools/chaos.py, tools/chaos-app/      seeded random dev-session test and the app it edits
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
@@ -155,6 +165,17 @@ docs/guide.md                         user guide
    - restart marker present → relaunch;
    - exit code 0 → end the session;
    - anything else → wait for the next good change, then relaunch.
+
+   A relaunch normally releases the **standby JVM** (`StandbyJvm`, agent side `Standby`): started
+   with the app's command line once the app is up, it waits in `premain` and meanwhile initializes
+   the JDK and library classes the running app initialized, in order (from its
+   `-Xlog:class+init` file). It never loads a class from a classes directory (it refuses if one
+   gets loaded), touches nothing of the agent before its release, only loads classes when the app
+   changed system properties, locale or time zone at run time, and halts when its connection to
+   the supervisor closes. The first one of a session is a probe whose output goes to a file: a JVM
+   that prints at startup would print over the app, so then there is none. `tamboui.standby=false`
+   turns it off; Windows, non-HotSpot JVMs and options that clash in two JVMs (debug ports, other
+   agents, log files) never get one.
 
 At session start, before the first launch, the supervisor starts a warm-up compile so javac is
 loaded when the first save comes. When compiles run annotation processors, it waits for it (at
@@ -307,3 +328,6 @@ Contributions are accepted under the project's [MIT license](LICENSE).
   classes (they change the nest attributes, which HotSpot can't redefine). Added fields might be
   done by keeping their values in a side table, rewriting field accesses in the companion.
 - Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
+- Every hot swap leaves ~30 KB of metaspace behind (the JVM keeps old class versions, and each
+  lambda call site links a new class), about 30 MB per 1,000 swaps (`tools/chaos.py --memory`);
+  the heap stays flat. A restart frees it.

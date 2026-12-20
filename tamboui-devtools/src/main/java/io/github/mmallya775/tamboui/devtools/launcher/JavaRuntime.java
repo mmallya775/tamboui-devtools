@@ -123,4 +123,28 @@ final class JavaRuntime {
             return false;
         }
     }
+
+    /**
+     * Whether the runtime is HotSpot, which the standby JVM relies on ({@code -Xlog:class+init}):
+     * {@code JVM_VARIANT} in the {@code release} file, or else a HotSpot {@code libjvm} and no
+     * OpenJ9 one. When unsure, no.
+     */
+    static boolean isHotSpot(Path javaExecutable) {
+        try {
+            Path real = javaExecutable.toRealPath();
+            String variant = release(real).getProperty("JVM_VARIANT");
+            if (variant != null) {
+                return variant.replace("\"", "").equalsIgnoreCase("Hotspot");
+            }
+            Path home = real.getParent().getParent();
+            boolean hotSpotLib =
+                    Files.isDirectory(home.resolve("lib/server")) || Files.isDirectory(home.resolve("bin/server"));
+            boolean openJ9 = Files.isDirectory(home.resolve("lib/j9vm"))
+                    || Files.isDirectory(home.resolve("bin/j9vm"))
+                    || Files.isDirectory(home.resolve("lib/default"));
+            return hotSpotLib && !openJ9;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
 }

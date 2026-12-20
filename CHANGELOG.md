@@ -58,6 +58,9 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 
 ### Fixed
 
+- Removing a constant declared before other fields restarted the app instead of hot-swapping it.
+- A record the app had replaced in a list or map (`tasks.set(i, task.toggled())`) came back with
+  its old value after a restart.
 - Source roots added during the build (build-helper's `add-source`) weren't watched.
 - Classes a source no longer declares (a deleted nested class) stayed in `target/classes`, so code
   using them still compiled in dev mode.
