@@ -69,4 +69,32 @@ class DirectoryWatcherTest {
             assertEquals(FileChange.Kind.MODIFIED, batch.getFirst().kind());
         }
     }
+
+    @Test
+    void unreadableSubdirectoryDoesNotLookLikeDeletedFiles() throws Exception {
+        for (String name : List.of("a", "b", "c", "d")) {
+            Files.createDirectories(dir.resolve(name));
+            Files.writeString(dir.resolve(name + "/F.java"), name);
+        }
+        DirectorySnapshot before = DirectorySnapshot.take(List.of(dir));
+        Path locked = dir.resolve("b");
+        Files.setPosixFilePermissions(locked, Set.of());
+        try {
+            List<FileChange> changes = before.changesTo(before.rescan(List.of(dir)));
+            assertEquals(List.of(), changes);
+        } finally {
+            Files.setPosixFilePermissions(locked, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
+    void symlinkedRootIsScanned() throws Exception {
+        Path real = Files.createDirectories(dir.resolve("real/p"));
+        Files.writeString(real.resolve("A.java"), "class A {}");
+        Path link = Files.createSymbolicLink(dir.resolve("link"), dir.resolve("real"));
+        DirectorySnapshot empty = DirectorySnapshot.empty();
+        List<FileChange> changes = empty.changesTo(DirectorySnapshot.take(List.of(link)));
+        assertEquals(1, changes.size(), changes.toString());
+        assertEquals("p/A.java", changes.getFirst().unixPath());
+    }
 }
