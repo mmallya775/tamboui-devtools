@@ -582,4 +582,38 @@ class StateMergerTest {
             assertEquals(value.toString(), String.valueOf(restored.value), "JDK value classes are still restored");
         }
     }
+
+    @Test
+    void sortedCollectionsWithAComparatorAreNotRecreatedInNaturalOrder() {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        TreeMap<String, Integer> byLength = new TreeMap<>(java.util.Comparator.reverseOrder());
+        byLength.put("a", 1);
+        byLength.put("b", 2);
+        old.value = byLength;
+        StateSnapshot last = snap(old);
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value, "the comparator can't be recreated, so the map isn't either");
+
+        old.value = new TreeMap<>(Map.of("b", 2, "a", 1));
+        Holder natural = new Holder();
+        restore(base, snap(old), natural);
+        assertEquals(Map.of("a", 1, "b", 2), natural.value, "natural ordering is recreated");
+    }
+
+    @Test
+    void anonymousClassesAreNotRecreated() {
+        // javac numbers anonymous classes in source order: after an edit, the same name may stand
+        // for another class
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        old.value = new Object() {
+            final int n = 4;
+        };
+        StateSnapshot last = snap(old);
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        assertNull(fresh.value);
+    }
 }

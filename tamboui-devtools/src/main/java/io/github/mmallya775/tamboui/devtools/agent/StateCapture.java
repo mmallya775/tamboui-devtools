@@ -243,11 +243,13 @@ final class StateCapture {
                     }
                 }
                 case LIST, SET -> {
+                    markComparator(n, o);
                     for (Object item : ((Collection<?>) o).toArray()) {
                         n.items.add(value(item));
                     }
                 }
                 case MAP -> {
+                    markComparator(n, o);
                     for (Map.Entry<?, ?> e : new ArrayList<>(((Map<?, ?>) o).entrySet())) {
                         n.items.add(value(e.getKey()));
                         n.items.add(value(e.getValue()));
@@ -266,6 +268,22 @@ final class StateCapture {
             n.fields.clear();
             n.items.clear();
             n.bytes = null;
+        }
+    }
+
+    /** Field name marking a sorted collection with its own comparator, which can't be recreated. */
+    static final String COMPARATOR = "comparator";
+
+    private static void markComparator(Node n, Object collection) {
+        Object comparator = switch (collection) {
+            case java.util.SortedMap<?, ?> m -> m.comparator();
+            case java.util.SortedSet<?> set -> set.comparator();
+            case java.util.PriorityQueue<?> q -> q.comparator();
+            case java.util.concurrent.PriorityBlockingQueue<?> q -> q.comparator();
+            default -> null;
+        };
+        if (comparator != null) {
+            n.fields.put(COMPARATOR, Boolean.TRUE);
         }
     }
 

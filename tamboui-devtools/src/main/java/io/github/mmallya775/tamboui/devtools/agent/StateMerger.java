@@ -707,7 +707,9 @@ final class StateMerger {
 
     private Object materializeObject(Node n) throws Exception {
         Class<?> type = load(n.type);
-        if (StateCapture.kindOf(type) != Kind.OBJECT) {
+        if (StateCapture.kindOf(type) != Kind.OBJECT || type.isAnonymousClass() || type.isLocalClass()) {
+            // Anonymous and local classes are numbered in source order: after an edit, the name may
+            // stand for another class. Like lambdas, they are only updated in place.
             throw new Unrestorable();
         }
         Object o = register(n, allocate(type));
@@ -757,6 +759,9 @@ final class StateMerger {
     }
 
     private Object materializeCollection(Node n) throws Exception {
+        if (n.fields.containsKey(StateCapture.COMPARATOR)) {
+            throw new Unrestorable(); // a new one would sort in natural order
+        }
         List<Object> items = new ArrayList<>(n.items.size());
         Collection<Object> target = newInstance(n.type, Collection.class);
         if (target != null) {
@@ -786,6 +791,9 @@ final class StateMerger {
     }
 
     private Object materializeMap(Node n) throws Exception {
+        if (n.fields.containsKey(StateCapture.COMPARATOR)) {
+            throw new Unrestorable(); // a new one would sort in natural order
+        }
         Map<Object, Object> target = newInstance(n.type, Map.class);
         if (target != null) {
             register(n, target);
