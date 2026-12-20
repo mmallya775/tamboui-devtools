@@ -61,6 +61,7 @@ public final class DevAgent {
             log.info("cannot read session config, agent disabled: " + e);
             return;
         }
+        exitWithSupervisor();
         StructuralSwap structural = new StructuralSwap(config.classesDirs(), log);
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
@@ -104,6 +105,21 @@ public final class DevAgent {
                         "tamboui-dev-agent-shutdown"));
         log.info("agent ready (hotswap=" + config.hotswap() + ", pid="
                 + ProcessHandle.current().pid() + ")");
+    }
+
+    /**
+     * Ends the app when the supervisor that started it dies without stopping it (kill -9, a
+     * forced stop in an IDE). Otherwise the app lives on in the background, holding the terminal
+     * in raw mode while the shell reads from it too. System.exit runs the shutdown hooks, which
+     * restore the terminal.
+     */
+    private static void exitWithSupervisor() {
+        ProcessHandle.current()
+                .parent()
+                .ifPresent(supervisor -> supervisor.onExit().thenRun(() -> {
+                    log.info("supervisor exited, stopping the app");
+                    System.exit(1);
+                }));
     }
 
     static void runnerStarted(Object runner) {
