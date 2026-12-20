@@ -60,10 +60,6 @@ final class IncrementalBuild {
     }
 
     /**
-     * Compiles a throwaway class in the background, so that javac's classes are loaded and
-     * JIT-compiled before the first real save instead of during it.
-     */
-    /**
      * Compiles a throwaway class in the background, so the first real compile doesn't pay for
      * loading javac (and any annotation processors).
      *
