@@ -20,8 +20,7 @@ import java.util.List;
  */
 public class CssApp {
 
-    final List<String> planets =
-            List.of("Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune");
+    final List<String> planets = List.of("Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune");
 
     /** Reused on every frame: it owns the selection. */
     final ListElement<?> planetList = list().id("planets").focusable();
@@ -41,7 +40,11 @@ public class CssApp {
     Element render() {
         return column(
                 panel(text(" Stylesheet demo ").addClass("title")).length(3),
-                planetList.items(planets).title("Planets").highlightSymbol(">> ").fill(),
+                planetList
+                        .items(planets)
+                        .title("Planets")
+                        .highlightSymbol(">> ")
+                        .fill(),
                 text(" selected=" + planetList.selected() + "   ↑/↓ select   edit styles/app.tcss   q quit")
                         .addClass("status")
                         .length(1));
