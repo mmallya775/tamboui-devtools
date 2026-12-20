@@ -38,8 +38,8 @@ Prefer a Run button? See [one-click start from IntelliJ](docs/guide.md#one-click
 | You change | Result |
 |---|---|
 | Code inside a method: render code, layout, text, colours, event handling | **Applied in place.** The screen repaints and your state stays. |
-| A `static final` constant | The files using it are recompiled too, then applied. |
-| Fields, method signatures, new methods, records, enums, resources | **The app restarts automatically.** |
+| Added or removed lambdas, private helper methods, `static final` constants | **Applied in place** too. |
+| Fields, method signatures, non-private methods, records, enums, resources | **The app restarts automatically.** |
 | Something that doesn't compile | A badge in the corner shows the error; the app keeps running. |
 
 ## Keeping state across restarts (optional)

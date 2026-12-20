@@ -92,22 +92,48 @@ badge, so the goal is the supported way.
 | You change | What happens | State |
 |---|---|---|
 | Body of a method or lambda: render code, layout, strings, colours, constraints, event handling | hot swap, then repaint | kept, untouched |
+| Added or removed lambdas and method references, added or removed `private` methods, added compile-time constants (`static final` with a literal value) | hot swap, then repaint | kept, untouched |
 | A class that isn't loaded yet, or a brand-new class | loaded fresh when first used | kept |
 | A `static final` constant, or a method signature other files use | those files are recompiled too, then hot swap or restart | kept, or via `DevState` |
-| Added or removed fields or methods, records, enums, supertypes | restart | via `DevState` |
+| Added or removed fields, non-private methods, constructors, nested or anonymous classes, records, enums, supertypes | restart (hot swap on the JetBrains Runtime, see below) | via `DevState` |
 | Resources (`src/main/resources`, e.g. `.tcss`) | copied, then restart | via `DevState` |
 | A compile error | nothing; the badge shows it until that file compiles; the app keeps running | kept |
 | The app crashes or exits with an error | waits for your next good change, then starts the app again | via `DevState` |
 | `pom.xml` or dependencies | not picked up: stop the session and start it again | |
 
-Hot swap uses the JVM's standard class redefinition, which only replaces method bodies. Three
-consequences:
+Hot swap uses the JVM's standard class redefinition, which only replaces method bodies. To make
+added lambdas and helpers swappable anyway, the agent keeps the class's original set of methods
+and moves new private methods into a companion class it links to (details in
+[CLAUDE.md](../CLAUDE.md#enhanced-hot-swap)). What that means for you:
 
 - Static initializers and field initializers don't run again after a swap.
 - New code runs the next time a method is *called*. A loop already running inside an old method
   keeps running the old code.
 - If render code throws, TamboUI shows its error screen. Saving the fix swaps it in and takes the
   app straight back to normal.
+- A new private method still restarts the app if it calls `super.something()`, or uses a
+  `protected` member inherited from a class in another package, or is in an interface.
+- A lambda object created before a swap (say, a handler passed to `tui.run` once) runs its edited
+  body after the swap, even when javac renumbers the lambdas. If you change a method's lambdas so
+  much that the agent can't tell which new lambda is the old one, such an object keeps its old
+  body until the next restart; lambdas created after the swap are always new.
+- Debugger breakpoints in a method added by a hot swap don't trigger; in stack traces its frames
+  show a class named `…$$TambouiDev…`.
+
+### Full structural hot swap with the JetBrains Runtime
+
+The JetBrains Runtime (JBR), which IntelliJ IDEA bundles, can also redefine classes with added or
+removed fields, methods and supertypes. Point `tamboui.java` at its `java` and DevTools adds
+`-XX:+AllowEnhancedClassRedefinition` for you:
+
+```bash
+mvn tamboui-dev:run -Dtamboui.java=/path/to/jbr/bin/java
+```
+
+It is the `jbr` folder of the IntelliJ installation, for example
+`/snap/intellij-idea-ultimate/current/jbr` or, on macOS,
+`/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home`. It must be a JDK 25 based JBR. Added
+fields start as `0`/`null`/`false` in existing objects, because their initializers don't run.
 
 Temporary files that editors create (Vim swap files, Emacs lock files, IntelliJ safe-write files,
 backups, `.DS_Store`) are ignored.
@@ -231,7 +257,8 @@ Run it without arguments to list every option.
 | F-keys or other keys don't reach the app | Your terminal or tmux may be taking them. |
 | Changed `pom.xml` or dependencies | Stop the session and start it again. |
 | Reloads feel slow | Typical times are ~0.1 s from save to screen for a hot swap and ~0.5 s for a restart. Check `dev.log`: "compiled … in N ms" shows the compile time. |
-| Want structural changes swapped too | Not tested: a JVM with enhanced class redefinition (JetBrains Runtime with `-XX:+AllowEnhancedClassRedefinition`) may swap them. Set `tamboui.java` to that JVM and add the flag to `jvmArguments`. |
+| Want structural changes swapped too | Run the app on the JetBrains Runtime, see [full structural hot swap](#full-structural-hot-swap-with-the-jetbrains-runtime). |
+| A restart you didn't expect | `dev.log` says why on the `restarting:` line, for example "added field count". |
 
 ## How it works
 
@@ -249,6 +276,7 @@ Run it without arguments to list every option.
                 • the agent scans the classes folders when poked, and also watches them
                   (for IDE builds)
                 • changed classes → Instrumentation.redefineClasses → repaint
+                  (added lambdas/private methods moved to a companion class first)
                 • refused (structural change) or resource changed →
                     restart marker, TuiRunner.quit(), exit → supervisor relaunches
 ```

@@ -40,6 +40,10 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
     agent/                            runs INSIDE the app JVM
       DevAgent.java                   premain; class changes → swap / restart decision
       HotSwapper.java                 Instrumentation.redefineClasses
+      StructuralSwap.java             records loaded class bytes; prepares enhanced swaps (below)
+      SwapPlanner.java                class-file diff/rewrite: companion class, lambda pairing
+      HotSwapLinker.java              invokedynamic bootstraps for moved methods (public)
+      CompanionAccess.java            what code moved to a companion may still access
       TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>
       RunnerRegistry.java             weak refs to live TuiRunners (public: called from instrumented code)
       TamboUiBridge.java              repaint / quit / leave error screen (links against TamboUI)
@@ -50,6 +54,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       ClassApi.java                   class fingerprint / references (class-file API)
       SourceCompiler.java             javax.tools wrapper
       SessionLock.java                one session per session directory
+      JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition
       DevConfig.java, DevLauncher.java, AgentJarLocator.java
 tamboui-devtools-maven-plugin/        RunMojo (goal tamboui-dev:run), CompilerSettings
 examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
@@ -100,14 +105,49 @@ docs/guide.md                         user guide
 - **The classes directory must never be half-updated.** Compiler output goes through staging and
   is published by atomic moves. Don't write temporary files into watched directories, and add new
   kinds of editor or tool noise to `IgnoredFiles`.
-- **Hot swap is limited to method bodies on standard HotSpot.** Anything that needs more must go
-  through the restart path, not try to work around the JVM.
+- **Hot swap is limited to method bodies on standard HotSpot.** The one workaround is the enhanced
+  hot swap below, which turns a narrow set of changes into body-only ones. Anything outside it
+  must go through the restart path. When in doubt, refuse (`SwapPlanner.Refusal`) and restart:
+  a restart costs state, a wrong swap costs trust.
 - **Keep reloads fast.** Hot swap takes ~0.1 s and a restart ~0.5 s from save to screen. Measure
   before and after anything on that path. Don't leave threads blocked in native I/O at exit: on
   JDK 25 that alone adds ~300 ms to every restart, which is why the agent closes its watch
   service and socket in a shutdown hook.
 - `DevState` must stay a no-op outside dev mode (no session property → return
   `initial.get()`), because users keep it in production code.
+
+## Enhanced hot swap
+
+Standard HotSpot refuses any redefinition that changes a class's set of methods or fields, yet the
+most common edits to render code do exactly that: javac compiles each lambda to a private
+`lambda$method$N` method, and extracting a helper adds one. So the agent keeps the JVM's shape:
+
+- `StructuralSwap` is a `ClassFileTransformer` that records the bytes of every app class as it
+  loads (`SwapPlanner.History`), and after each swap what the JVM has and what was compiled.
+- `SwapPlanner.analyze` compares the new class file with the JVM's shape. Accepted differences:
+  added `private` methods (not in interfaces, not `synchronized`), removed `private` methods,
+  added or removed compile-time constants. Anything else throws `Refusal` → restart.
+- `SwapPlanner.build` produces
+  - the host to redefine: the JVM's members exactly. Removed methods keep their last body (old
+    lambda objects may still call them), added constants are left out (javac inlined them; a
+    `getstatic` of one is refused);
+  - a **companion**: added methods as static methods (receiver first), defined as a hidden class
+    that is a nestmate of the host, so it can use the host's private members. `CompanionAccess`
+    refuses what a nestmate can't do: `super` calls, inherited `protected` members of other
+    packages, writing final fields.
+- Calls to moved methods, and lambda factories whose implementation moved, become
+  `invokedynamic` with bootstraps in `HotSwapLinker`. Each moved method has one `MutableCallSite`
+  per host and key, retargeted by later swaps, so code linked earlier and existing lambda objects
+  (through a bridge method) run the newest body. Classes loaded later that call moved methods
+  (an inner class first used after the swap) are rewritten by the transformer.
+- Lambda methods are paired with the previous version by enclosing method, signature and code
+  (line numbers ignored) and renamed to their JVM names, so javac renumbering can't make an old
+  lambda object run another lambda's body. Ambiguous ones get fresh names: old objects keep the
+  old code.
+
+Tests: `SwapPlannerTest` (class-file level) and `StructuralSwapIT` (real JVMs, every accepted and
+some refused changes). On a JetBrains Runtime, refused changes are redefined as compiled instead,
+since the supervisor enables `-XX:+AllowEnhancedClassRedefinition` there.
 
 ## Adding a configuration option
 
@@ -140,6 +180,7 @@ An option normally passes through every layer, in this order:
 - Gradle has no plugin, only the argument-file task in the example.
 - Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
   terminal may not be restored if the supervisor is killed.
-- Lambda renumbering: an edit that removes one lambda and adds another with the same signature
-  makes javac renumber them. The swap succeeds, but lambda objects created before it can then run
-  the other lambda's body.
+- Enhanced hot swap doesn't cover added fields, non-private methods, or new nested/anonymous
+  classes (they change the nest attributes, which HotSpot can't redefine). Added fields might be
+  done by keeping their values in a side table, rewriting field accesses in the companion.
+- Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
