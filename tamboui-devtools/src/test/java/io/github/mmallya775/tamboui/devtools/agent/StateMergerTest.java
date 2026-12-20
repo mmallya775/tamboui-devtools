@@ -448,4 +448,39 @@ class StateMergerTest {
         assertEquals(1, restore(base, last, fresh));
         assertEquals(7, fresh.tail().value);
     }
+
+    static class Views {
+        final List<String> items = new ArrayList<>();
+        final List<String> readOnly = java.util.Collections.unmodifiableList(items);
+        final Map<String, Integer> visits = new HashMap<>();
+        final Set<String> pages = visits.keySet();
+        final java.util.Collection<Integer> counts = visits.values();
+        final List<String> letters = new ArrayList<>(List.of("a", "b", "c"));
+        final List<String> firstTwo = letters.subList(0, 2);
+        List<String> copy = java.util.Collections.unmodifiableList(new ArrayList<>());
+    }
+
+    @Test
+    void viewsOfCollectionsStayViewsOfTheRestoredCollections() {
+        Views old = new Views();
+        StateSnapshot base = snap(old);
+        old.items.add("milk");
+        old.visits.put("home", 3);
+        old.letters.set(0, "z");
+        old.copy = java.util.Collections.unmodifiableList(new ArrayList<>(List.of("q")));
+        StateSnapshot last = snap(old);
+
+        Views fresh = new Views();
+        restore(base, last, fresh);
+        assertEquals(List.of("milk"), fresh.items);
+        assertEquals(Map.of("home", 3), fresh.visits);
+        assertEquals(List.of("z", "b", "c"), fresh.letters);
+        assertEquals(List.of("q"), fresh.copy, "an unmodifiable list of its own is still restored");
+        fresh.items.add("eggs");
+        fresh.visits.put("about", 1);
+        assertEquals(List.of("milk", "eggs"), fresh.readOnly, "the view still shows the live list");
+        assertEquals(Set.of("home", "about"), fresh.pages);
+        assertEquals(List.of(1, 3), fresh.counts.stream().sorted().toList());
+        assertEquals(List.of("z", "b"), fresh.firstTwo);
+    }
 }

@@ -88,7 +88,11 @@ final class StateMerger {
         StateMerger m = new StateMerger(current, base, last, loader);
         onLargeStack(m::plan);
         for (Runnable action : m.actions) {
-            action.run();
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                // e.g. a collection whose add() refuses the old element: that one keeps its value
+            }
         }
         return m.applied;
     }
@@ -334,6 +338,11 @@ final class StateMerger {
             Node c = current.node(cr);
             Node l = last.node(lr);
             Node b = bv instanceof Ref br && base != null ? base.node(br) : null;
+            if (isView(c, false) || isView(l, true)) {
+                // keySet(), values(), subList()... or an unmodifiable view of a collection that is
+                // restored itself: replacing it would detach it from what it shows.
+                throw new Unrestorable();
+            }
             if (c.kind == l.kind && c.type.equals(l.type) && !isUnmodifiable(c.type)) {
                 Object target = live.get(c.id);
                 switch (c.kind) {
@@ -380,6 +389,60 @@ final class StateMerger {
             }
         }
         return materialize(lv);
+    }
+
+    /** Writable JDK wrappers: refilling them writes through to what they wrap, which is fine. */
+    private static boolean isWritableWrapper(String type) {
+        return type.startsWith("java.util.Collections$Synchronized")
+                || type.startsWith("java.util.Collections$Checked")
+                || type.equals("java.util.Collections$SetFromMap")
+                || type.equals("java.util.Collections$AsLIFOQueue");
+    }
+
+    private static boolean isUnmodifiableWrapper(String type) {
+        return type.startsWith("java.util.Collections$Unmodifiable");
+    }
+
+    /**
+     * Whether a collection node is a view of another collection, which must be neither refilled
+     * (that would write into, or empty, the collection behind it) nor replaced (that would detach
+     * it). Views are left alone: the collection behind them is restored on its own.
+     */
+    private boolean isView(Node n, boolean ofLastRun) {
+        if (n.kind != Kind.LIST && n.kind != Kind.SET && n.kind != Kind.MAP) {
+            return false;
+        }
+        String type = n.type;
+        if (!type.startsWith("java.") || type.indexOf('$') < 0) {
+            return false;
+        }
+        if (isUnmodifiableWrapper(type)) {
+            // Only when it showed the same elements as a modifiable collection when the last run
+            // ended (that one is restored itself); an unmodifiable list that is the only owner of
+            // its elements is replaced by a copy. A view that was empty is never replaced anyway.
+            return ofLastRun && !n.items.isEmpty() && mirrorsCollection(n);
+        }
+        return !isWritableWrapper(type) && !isUnmodifiable(type);
+    }
+
+    private Set<List<Object>> modifiableContents;
+
+    private boolean mirrorsCollection(Node wrapper) {
+        if (modifiableContents == null) {
+            modifiableContents = new HashSet<>();
+            for (Node n : last.nodes) {
+                if ((n.kind == Kind.LIST || n.kind == Kind.SET || n.kind == Kind.MAP)
+                        && !isUnmodifiableWrapper(n.type)
+                        && !isUnmodifiable(n.type)) {
+                    modifiableContents.add(contents(n));
+                }
+            }
+        }
+        return modifiableContents.contains(contents(wrapper));
+    }
+
+    private static List<Object> contents(Node n) {
+        return List.of(n.kind == Kind.MAP, n.items);
     }
 
     /** JDK collections that can't be refilled in place: a new one is stored in the field instead. */
@@ -438,6 +501,21 @@ final class StateMerger {
 
     private void refill(Collection<Object> collection, List<Object> items) {
         List<Object> before = new ArrayList<>(collection);
+        if (collection instanceof List<Object> list && list.size() == items.size()) {
+            // Same size: set the elements, a change that keeps subList() views of the list valid.
+            try {
+                for (int i = 0; i < items.size(); i++) {
+                    list.set(i, items.get(i));
+                }
+                applied++;
+                return;
+            } catch (RuntimeException e) {
+                for (int i = 0; i < before.size(); i++) {
+                    list.set(i, before.get(i));
+                }
+                throw e;
+            }
+        }
         try {
             collection.clear();
             collection.addAll(items);
