@@ -204,9 +204,10 @@ class App:
 
     # --- edits --------------------------------------------------------------------------------
 
-    def edit(self, name, old, new=None):
-        """Replaces `old` by `new` in one write; `old` may be a list of (old, new) pairs."""
-        path = os.path.join(self.src, name)
+    def edit(self, name, old, new=None, root=None):
+        """Replaces `old` by `new` in one write; `old` may be a list of (old, new) pairs. `name` is
+        relative to the Java package directory, or to `root` (relative to the app) if given."""
+        path = os.path.join(self.src if root is None else os.path.join(self.dir, root), name)
         with open(path, encoding="utf-8") as f:
             text = f.read()
         for o, n in old if isinstance(old, list) else [(old, new)]:

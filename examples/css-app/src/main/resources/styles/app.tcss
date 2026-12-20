@@ -1,0 +1,26 @@
+/* Edit and save while the app runs: it restarts with the new styles. */
+
+$accent: cyan;
+
+Panel {
+    border-type: rounded;
+    border-color: $accent;
+}
+
+.title {
+    color: $accent;
+    text-style: bold;
+}
+
+ListElement {
+    border-type: rounded;
+}
+
+ListElement-item:selected {
+    color: black;
+    background: $accent;
+}
+
+.status {
+    color: gray;
+}
