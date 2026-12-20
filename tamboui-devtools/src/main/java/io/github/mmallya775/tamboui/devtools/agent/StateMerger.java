@@ -86,19 +86,66 @@ final class StateMerger {
      */
     static int merge(StateCapture current, StateSnapshot base, StateSnapshot last, ClassLoader loader) {
         StateMerger m = new StateMerger(current, base, last, loader);
-        int roots = Math.min(m.current.roots.size(), last.roots.size());
-        for (int i = 0; i < roots; i++) {
-            m.pair(m.current.roots.get(i), last.roots.get(i));
-        }
-        for (int i = 0; i < roots; i++) {
-            Object b = base != null && i < base.roots.size() ? base.roots.get(i) : ABSENT;
-            // A root itself can't be replaced (it is a parameter of the run loop); its insides can.
-            m.merge(m.current.roots.get(i), last.roots.get(i), b);
-        }
+        onLargeStack(m::plan);
         for (Runnable action : m.actions) {
             action.run();
         }
         return m.applied;
+    }
+
+    /**
+     * Stack size of the planning thread. Planning recurses once per level of the object graph, so a
+     * linked structure of 100,000 objects needs some 50 MB; the memory is only reserved, not used,
+     * for ordinary graphs.
+     */
+    private static final long PLANNING_STACK = 1L << 30;
+
+    /** Runs the task on a thread with a large stack and waits for it, rethrowing what it threw. */
+    private static void onLargeStack(Runnable task) {
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(
+                null,
+                () -> {
+                    try {
+                        task.run();
+                    } catch (Throwable t) {
+                        failure[0] = t;
+                    }
+                },
+                "tamboui-dev-restore",
+                PLANNING_STACK);
+        thread.setDaemon(true);
+        thread.start();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                thread.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (failure[0] instanceof RuntimeException e) {
+            throw e;
+        }
+        if (failure[0] instanceof Error e) {
+            throw e;
+        }
+    }
+
+    private void plan() {
+        int roots = Math.min(current.roots.size(), last.roots.size());
+        for (int i = 0; i < roots; i++) {
+            pair(current.roots.get(i), last.roots.get(i));
+        }
+        for (int i = 0; i < roots; i++) {
+            Object b = base != null && i < base.roots.size() ? base.roots.get(i) : ABSENT;
+            // A root itself can't be replaced (it is a parameter of the run loop); its insides can.
+            merge(current.roots.get(i), last.roots.get(i), b);
+        }
     }
 
     // ---- matching ----------------------------------------------------------------------------

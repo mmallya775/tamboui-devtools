@@ -412,4 +412,40 @@ class StateMergerTest {
         assertThrows(
                 IOException.class, () -> StateSnapshot.read(new DataInputStream(new ByteArrayInputStream(garbage))));
     }
+
+    static class Link {
+        int value;
+        Link next;
+    }
+
+    static class Chain {
+        Link head;
+
+        Chain(int length) {
+            for (int i = 0; i < length; i++) {
+                Link l = new Link();
+                l.next = head;
+                head = l;
+            }
+        }
+
+        Link tail() {
+            Link t = head;
+            while (t.next != null) {
+                t = t.next;
+            }
+            return t;
+        }
+    }
+
+    @Test
+    void deepGraphsAreRestored() {
+        Chain old = new Chain(100_000);
+        StateSnapshot base = snap(old);
+        old.tail().value = 7;
+        StateSnapshot last = snap(old);
+        Chain fresh = new Chain(100_000);
+        assertEquals(1, restore(base, last, fresh));
+        assertEquals(7, fresh.tail().value);
+    }
 }
