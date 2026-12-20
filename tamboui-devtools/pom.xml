@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>devtools.tamboui</groupId>
+        <artifactId>tamboui-devtools-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>tamboui-devtools</artifactId>
+    <name>TamboUI DevTools</name>
+    <description>
+        Runtime side of TamboUI DevTools: the hot-swap Java agent, the dev-session supervisor
+        (source watching, incremental compilation, restarts) and the DevState API.
+    </description>
+
+    <dependencies>
+        <!-- Only needed for the in-app integration (repaint + status overlay). It is always present
+             at runtime in a TamboUI app, so it is never shipped transitively. -->
+        <dependency>
+            <groupId>dev.tamboui</groupId>
+            <artifactId>tamboui-tui</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>
