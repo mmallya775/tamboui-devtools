@@ -2,6 +2,7 @@ package cloud.mallya.tamboui.devtools.maven;
 
 import cloud.mallya.tamboui.devtools.launcher.DevConfig;
 import cloud.mallya.tamboui.devtools.launcher.DevSession;
+import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.Resource;
 import org.apache.maven.plugin.AbstractMojo;
@@ -36,6 +37,9 @@ public class RunMojo extends AbstractMojo {
 
     @Parameter(defaultValue = "${project}", readonly = true, required = true)
     private MavenProject project;
+
+    @Parameter(defaultValue = "${session}", readonly = true, required = true)
+    private MavenSession session;
 
     /**
      * Main class of the app. Defaults to the {@code exec.mainClass} property or the
@@ -120,7 +124,24 @@ public class RunMojo extends AbstractMojo {
             getLog().info("tamboui-dev:run skipped");
             return;
         }
+        boolean multiModule = session.getProjects().size() > 1;
+        if ("pom".equals(project.getPackaging())) {
+            getLog().info("Skipping " + project.getArtifactId() + ": pom packaging");
+            return;
+        }
         String main = resolveMainClass();
+        if (main == null) {
+            if (multiModule && !isLastProject()) {
+                // e.g. a library module built by -am before the app module
+                getLog().info("Skipping " + project.getArtifactId() + ": no main class configured");
+                return;
+            }
+            throw new MojoExecutionException("""
+                    No main class configured. Either add
+                        <configuration><mainClass>com.example.App</mainClass></configuration>
+                    to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
+                    or pass -Dtamboui.mainClass=com.example.App""");
+        }
         warnIfNoTerminal();
 
         Path classes = Path.of(project.getBuild().getOutputDirectory());
@@ -199,7 +220,12 @@ public class RunMojo extends AbstractMojo {
         }
     }
 
-    private String resolveMainClass() throws MojoExecutionException {
+    private boolean isLastProject() {
+        List<MavenProject> projects = session.getProjects();
+        return projects.get(projects.size() - 1).getId().equals(project.getId());
+    }
+
+    private String resolveMainClass() {
         if (mainClass != null && !mainClass.isBlank()) {
             return mainClass;
         }
@@ -214,11 +240,7 @@ public class RunMojo extends AbstractMojo {
                 return value.strip();
             }
         }
-        throw new MojoExecutionException("""
-                No main class configured. Either add
-                    <configuration><mainClass>com.example.App</mainClass></configuration>
-                to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
-                or pass -Dtamboui.mainClass=com.example.App""");
+        return null;
     }
 
     private void warnIfNoTerminal() {

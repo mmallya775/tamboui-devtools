@@ -170,13 +170,28 @@ public final class DevSession {
             Files.deleteIfExists(config.sessionDir.resolve(stale));
         }
         Properties p = new Properties();
-        p.setProperty(SessionLayout.KEY_CLASSES_DIRS, config.classesDir.toString());
+        p.setProperty(SessionLayout.KEY_CLASSES_DIRS, String.join(File.pathSeparator, watchedClassesDirs()));
         p.setProperty(SessionLayout.KEY_HOTSWAP, Boolean.toString(config.hotswap));
         p.setProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, Boolean.toString(config.restartOnResourceChange));
         p.setProperty(SessionLayout.KEY_OVERLAY, Boolean.toString(config.overlay));
         try (var out = Files.newOutputStream(config.sessionDir.resolve(SessionLayout.CONFIG_FILE))) {
             p.store(out, "TamboUI dev session");
         }
+    }
+
+    /**
+     * The agent watches the classes directory and every other directory on the runtime classpath
+     * (e.g. sibling modules), so classes rebuilt there by an IDE are hot-swapped too.
+     */
+    List<String> watchedClassesDirs() {
+        List<String> dirs = new ArrayList<>();
+        dirs.add(config.classesDir.toString());
+        for (Path entry : config.runtimeClasspath) {
+            if (Files.isDirectory(entry) && !entry.equals(config.classesDir)) {
+                dirs.add(entry.toString());
+            }
+        }
+        return dirs;
     }
 
     // ------------------------------------------------------------------ change handling
