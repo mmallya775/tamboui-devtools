@@ -1,7 +1,6 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -12,8 +11,7 @@ import java.nio.file.Path;
 /** Tells the running app's agent to look for changes now (see the agent's PokeServer). Internal API. */
 public final class AgentPoke {
 
-    private AgentPoke() {
-    }
+    private AgentPoke() {}
 
     /**
      * @return whether an agent was reached; false if no app is running or it has no poke server

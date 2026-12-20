@@ -1,13 +1,12 @@
 package cloud.mallya.tamboui.devtools.maven;
 
-import org.apache.maven.model.Plugin;
-import org.apache.maven.model.PluginExecution;
-import org.codehaus.plexus.util.xml.Xpp3Dom;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import org.apache.maven.model.Plugin;
+import org.apache.maven.model.PluginExecution;
+import org.codehaus.plexus.util.xml.Xpp3Dom;
 
 /**
  * The javac settings maven-compiler-plugin uses for the main sources, so that classes recompiled
@@ -31,7 +30,8 @@ record CompilerSettings(String release, String source, String target, boolean en
         List<Xpp3Dom> configs = new ArrayList<>();
         if (compilerPlugin != null) {
             for (PluginExecution execution : compilerPlugin.getExecutions()) {
-                if ("default-compile".equals(execution.getId()) && execution.getConfiguration() instanceof Xpp3Dom dom) {
+                if ("default-compile".equals(execution.getId())
+                        && execution.getConfiguration() instanceof Xpp3Dom dom) {
                     configs.add(dom);
                 }
             }
@@ -42,8 +42,10 @@ record CompilerSettings(String release, String source, String target, boolean en
         String release = value(configs, "release", properties, "maven.compiler.release");
         String source = value(configs, "source", properties, "maven.compiler.source");
         String target = value(configs, "target", properties, "maven.compiler.target");
-        boolean preview = Boolean.parseBoolean(value(configs, "enablePreview", properties, "maven.compiler.enablePreview"));
-        boolean parameters = Boolean.parseBoolean(value(configs, "parameters", properties, "maven.compiler.parameters"));
+        boolean preview =
+                Boolean.parseBoolean(value(configs, "enablePreview", properties, "maven.compiler.enablePreview"));
+        boolean parameters =
+                Boolean.parseBoolean(value(configs, "parameters", properties, "maven.compiler.parameters"));
 
         List<String> args = new ArrayList<>();
         if (parameters) {

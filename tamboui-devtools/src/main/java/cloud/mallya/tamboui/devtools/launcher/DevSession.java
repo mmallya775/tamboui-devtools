@@ -5,7 +5,6 @@ import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.watch.DirectoryWatcher;
 import cloud.mallya.tamboui.devtools.watch.FileChange;
 import cloud.mallya.tamboui.devtools.watch.IgnoredFiles;
-
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -81,8 +80,9 @@ public final class DevSession {
         log.info("dev session started: main=" + config.mainClass + ", watching " + watched);
         log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
 
-        try (DirectoryWatcher watcher = new DirectoryWatcher("tamboui-dev-sources", watched,
-                Duration.ofMillis(50), this::onSourcesChanged).start()) {
+        try (DirectoryWatcher watcher = new DirectoryWatcher(
+                        "tamboui-dev-sources", watched, Duration.ofMillis(50), this::onSourcesChanged)
+                .start()) {
             build.warmUp();
             int exitCode;
             while (true) {
@@ -153,11 +153,15 @@ public final class DevSession {
         args.add("-D" + SessionLayout.SESSION_PROPERTY + "=" + config.sessionDir);
         args.addAll(config.jvmArgs);
         args.add("-classpath");
-        args.add(String.join(File.pathSeparator, config.runtimeClasspath.stream().map(Path::toString).toList()));
+        args.add(String.join(
+                File.pathSeparator,
+                config.runtimeClasspath.stream().map(Path::toString).toList()));
 
         StringBuilder out = new StringBuilder();
         for (String arg : args) {
-            out.append('"').append(arg.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
+            out.append('"')
+                    .append(arg.replace("\\", "\\\\").replace("\"", "\\\""))
+                    .append('"')
                     .append(System.lineSeparator());
         }
         Path file = config.sessionDir.resolve("jvm.args");
@@ -167,8 +171,11 @@ public final class DevSession {
 
     private void prepareSessionDir() throws IOException {
         Files.createDirectories(config.sessionDir);
-        for (String stale : List.of(SessionLayout.STATE_FILE, SessionLayout.RESTART_MARKER,
-                SessionLayout.STATUS_FILE, SessionLayout.LOG_FILE)) {
+        for (String stale : List.of(
+                SessionLayout.STATE_FILE,
+                SessionLayout.RESTART_MARKER,
+                SessionLayout.STATUS_FILE,
+                SessionLayout.LOG_FILE)) {
             Files.deleteIfExists(config.sessionDir.resolve(stale));
         }
         Properties p = new Properties();
@@ -294,7 +301,8 @@ public final class DevSession {
         try (Stream<Path> files = Files.list(packageDir)) {
             for (Path p : files.toList()) {
                 String name = p.getFileName().toString();
-                if (name.equals(simpleName + ".class") || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
+                if (name.equals(simpleName + ".class")
+                        || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
                     Files.deleteIfExists(p);
                     deleted.add(prefix + name.substring(0, name.length() - ".class".length()));
                 }
@@ -307,8 +315,10 @@ public final class DevSession {
     }
 
     private void writeStatus(String state, String summary, String report) {
-        String text = state + System.lineSeparator()
-                + (summary == null ? "" : summary.replace('\n', ' ')) + System.lineSeparator()
+        String text = state
+                + System.lineSeparator()
+                + (summary == null ? "" : summary.replace('\n', ' '))
+                + System.lineSeparator()
                 + report;
         try {
             Files.writeString(config.sessionDir.resolve(SessionLayout.STATUS_FILE), text);

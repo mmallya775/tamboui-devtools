@@ -1,7 +1,6 @@
 package cloud.mallya.tamboui.devtools.agent;
 
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -18,8 +17,7 @@ import java.nio.file.StandardCopyOption;
  */
 final class PokeServer {
 
-    private PokeServer() {
-    }
+    private PokeServer() {}
 
     /** @return the server socket, or null if it could not be opened */
     static ServerSocket start(Path session, Runnable onPoke, AgentLogger log) {
@@ -29,19 +27,21 @@ final class PokeServer {
             Path tmp = session.resolve(SessionLayout.AGENT_PORT_FILE + ".tmp");
             Files.writeString(tmp, Integer.toString(server.getLocalPort()));
             Files.move(tmp, portFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            Thread thread = new Thread(() -> {
-                while (true) {
-                    try (Socket socket = server.accept()) {
-                        socket.getInputStream().read();
-                        onPoke.run();
-                        socket.getOutputStream().write('\n'); // done: lets the poker measure / wait
-                    } catch (IOException | RuntimeException e) {
-                        if (server.isClosed()) {
-                            return;
+            Thread thread = new Thread(
+                    () -> {
+                        while (true) {
+                            try (Socket socket = server.accept()) {
+                                socket.getInputStream().read();
+                                onPoke.run();
+                                socket.getOutputStream().write('\n'); // done: lets the poker measure / wait
+                            } catch (IOException | RuntimeException e) {
+                                if (server.isClosed()) {
+                                    return;
+                                }
+                            }
                         }
-                    }
-                }
-            }, "tamboui-dev-poke");
+                    },
+                    "tamboui-dev-poke");
             thread.setDaemon(true);
             thread.start();
             return server;

@@ -1,21 +1,21 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
-import org.junit.jupiter.api.Test;
-
-import java.nio.file.Path;
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class DevLauncherTest {
 
     @Test
     void parsesOptionsAndAppArguments() {
         DevConfig c = DevLauncher.parse(new String[] {
-                "--main", "com.acme.App", "--classes", "build/classes", "--release", "25",
-                "--jvm-arg", "-Xmx256m", "--no-hotswap", "--", "--verbose", "file.txt"});
+            "--main", "com.acme.App", "--classes", "build/classes", "--release", "25",
+            "--jvm-arg", "-Xmx256m", "--no-hotswap", "--", "--verbose", "file.txt"
+        });
         assertEquals("com.acme.App", c.mainClass);
         assertEquals(List.of("--verbose", "file.txt"), c.appArgs);
         assertEquals(List.of("-Xmx256m"), c.jvmArgs);

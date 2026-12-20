@@ -15,14 +15,13 @@ import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
 /**
- * Content snapshot of a set of directory trees, leaving out {@link IgnoredFiles editor noise}. Comparing two snapshots tells which files were
- * added, removed or really modified: a file rewritten with identical bytes (which compilers do all
- * the time) does not count as a change.
+ * Content snapshot of a set of directory trees, leaving out {@link IgnoredFiles editor noise}.
+ * Comparing two snapshots tells which files were added, removed or really modified: a file
+ * rewritten with identical bytes (which compilers do all the time) does not count as a change.
  */
 public final class DirectorySnapshot {
 
-    private record Entry(long size, long modified, long crc) {
-    }
+    private record Entry(long size, long modified, long crc) {}
 
     private final Map<Path, Map<Path, Entry>> roots;
 

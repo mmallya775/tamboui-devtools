@@ -1,7 +1,6 @@
 package cloud.mallya.tamboui.devtools.agent;
 
 import cloud.mallya.tamboui.devtools.watch.FileChange;
-
 import java.io.IOException;
 import java.lang.instrument.ClassDefinition;
 import java.lang.instrument.Instrumentation;
@@ -23,16 +22,13 @@ final class HotSwapper {
     /** Outcome of a swap attempt. */
     sealed interface Result {
         /** Nothing loaded was affected (e.g. only new classes, or classes not used yet). */
-        record NothingToDo() implements Result {
-        }
+        record NothingToDo() implements Result {}
 
         /** Classes were redefined in place. */
-        record Swapped(List<String> classNames) implements Result {
-        }
+        record Swapped(List<String> classNames) implements Result {}
 
         /** The JVM refused the change. */
-        record NeedsRestart(String reason) implements Result {
-        }
+        record NeedsRestart(String reason) implements Result {}
     }
 
     private final Instrumentation inst;
@@ -62,8 +58,11 @@ final class HotSwapper {
         List<String> names = new ArrayList<>();
         for (Class<?> loaded : inst.getAllLoadedClasses()) {
             FileChange change = byName.get(loaded.getName());
-            if (change == null || loaded.isArray() || loaded.isHidden()
-                    || loaded.getClassLoader() == null || !inst.isModifiableClass(loaded)) {
+            if (change == null
+                    || loaded.isArray()
+                    || loaded.isHidden()
+                    || loaded.getClassLoader() == null
+                    || !inst.isModifiableClass(loaded)) {
                 continue;
             }
             try {

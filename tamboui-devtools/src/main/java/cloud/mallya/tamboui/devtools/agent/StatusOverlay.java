@@ -1,5 +1,6 @@
 package cloud.mallya.tamboui.devtools.agent;
 
+import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import dev.tamboui.buffer.Buffer;
 import dev.tamboui.layout.Rect;
 import dev.tamboui.style.Color;
@@ -7,8 +8,6 @@ import dev.tamboui.style.Style;
 import dev.tamboui.terminal.Frame;
 import dev.tamboui.tui.PostRenderProcessor;
 import dev.tamboui.tui.TuiRunner;
-import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -131,7 +130,8 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
             String newError = null;
             List<String> lines = text.lines().toList();
             if (!lines.isEmpty() && lines.getFirst().equals("ERROR")) {
-                String detail = lines.size() > 1 && !lines.get(1).isBlank() ? lines.get(1) : "see " + SessionLayout.LOG_FILE;
+                String detail =
+                        lines.size() > 1 && !lines.get(1).isBlank() ? lines.get(1) : "see " + SessionLayout.LOG_FILE;
                 newError = " ✗ compile error: " + detail + " ";
             }
             if (!java.util.Objects.equals(newError, errorText)) {

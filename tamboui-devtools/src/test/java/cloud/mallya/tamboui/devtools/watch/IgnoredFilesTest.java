@@ -1,22 +1,29 @@
 package cloud.mallya.tamboui.devtools.watch;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class IgnoredFilesTest {
 
     @Test
     void recognisesEditorAndSystemFiles() {
-        for (String name : List.of(".View.java.swp", "View.java~", ".#View.java", "#View.java#", "4913",
-                "View.java___jb_tmp___", "View.java___jb_old___", ".DS_Store", "View.class.tmp")) {
+        for (String name : List.of(
+                ".View.java.swp",
+                "View.java~",
+                ".#View.java",
+                "#View.java#",
+                "4913",
+                "View.java___jb_tmp___",
+                "View.java___jb_old___",
+                ".DS_Store",
+                "View.class.tmp")) {
             assertTrue(IgnoredFiles.isIgnored(Path.of("src", name)), name);
         }
         for (String name : List.of("View.java", "app.tcss", "View$1.class", "messages.properties", ".env", "#")) {

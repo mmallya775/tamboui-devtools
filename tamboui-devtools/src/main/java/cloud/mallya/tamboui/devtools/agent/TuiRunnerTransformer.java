@@ -31,8 +31,12 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
     }
 
     @Override
-    public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined,
-                            ProtectionDomain protectionDomain, byte[] classfileBuffer) {
+    public byte[] transform(
+            ClassLoader loader,
+            String className,
+            Class<?> classBeingRedefined,
+            ProtectionDomain protectionDomain,
+            byte[] classfileBuffer) {
         if (!TARGET.equals(className) || classBeingRedefined != null) {
             return null;
         }
@@ -46,17 +50,19 @@ final class TuiRunnerTransformer implements ClassFileTransformer {
 
     static byte[] instrument(byte[] bytes, ClassLoader loader) {
         ClassHierarchyResolver resolver = ClassHierarchyResolver.defaultResolver()
-                .orElse(ClassHierarchyResolver.ofResourceParsing(loader != null ? loader : ClassLoader.getSystemClassLoader()));
+                .orElse(ClassHierarchyResolver.ofResourceParsing(
+                        loader != null ? loader : ClassLoader.getSystemClassLoader()));
         ClassFile cf = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver));
         ClassModel model = cf.parse(bytes);
-        return cf.transformClass(model, ClassTransform.transformingMethodBodies(
-                method -> method.methodName().equalsString(ConstantDescs.INIT_NAME),
-                (code, element) -> {
-                    if (element instanceof ReturnInstruction) {
-                        code.aload(0);
-                        code.invokestatic(REGISTRY, "register", REGISTER);
-                    }
-                    code.with(element);
-                }));
+        return cf.transformClass(
+                model,
+                ClassTransform.transformingMethodBodies(
+                        method -> method.methodName().equalsString(ConstantDescs.INIT_NAME), (code, element) -> {
+                            if (element instanceof ReturnInstruction) {
+                                code.aload(0);
+                                code.invokestatic(REGISTRY, "register", REGISTER);
+                            }
+                            code.with(element);
+                        }));
     }
 }

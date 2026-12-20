@@ -1,11 +1,10 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.watch.FileChange;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.URL;
@@ -13,9 +12,9 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * What the supervisor writes to the classes directory when sources are saved one at a time,
@@ -122,7 +121,8 @@ class IncrementalCompileTest {
         Files.createDirectories(file.getParent());
         Files.writeString(file, content);
         // keep source timestamps ahead of the class files written in the same millisecond
-        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 2_000));
+        Files.setLastModifiedTime(
+                file, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 2_000));
     }
 
     private void save(String... rels) {
@@ -137,7 +137,8 @@ class IncrementalCompileTest {
     }
 
     private Object call(String className, String method) throws Exception {
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
+        try (URLClassLoader loader =
+                new URLClassLoader(new URL[] {classes.toUri().toURL()}, null)) {
             return loader.loadClass(className).getMethod(method).invoke(null);
         }
     }

@@ -1,10 +1,9 @@
 package cloud.mallya.tamboui.devtools.agent;
 
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -20,19 +19,22 @@ import java.util.Properties;
  * @param restartOnResourceChange whether a changed non-class file restarts the app
  * @param overlay                 whether to draw the status badge into the app
  */
-record AgentConfig(Path session, List<Path> classesDirs, boolean hotswap,
-                   boolean restartOnResourceChange, boolean overlay) {
+record AgentConfig(
+        Path session, List<Path> classesDirs, boolean hotswap, boolean restartOnResourceChange, boolean overlay) {
 
     static AgentConfig load(Path session) throws IOException {
         Properties p = new Properties();
         try (InputStream in = Files.newInputStream(session.resolve(SessionLayout.CONFIG_FILE))) {
             p.load(in);
         }
-        List<Path> dirs = Arrays.stream(p.getProperty(SessionLayout.KEY_CLASSES_DIRS, "").split(File.pathSeparator))
+        List<Path> dirs = Arrays.stream(
+                        p.getProperty(SessionLayout.KEY_CLASSES_DIRS, "").split(File.pathSeparator))
                 .filter(s -> !s.isBlank())
                 .map(Path::of)
                 .toList();
-        return new AgentConfig(session, dirs,
+        return new AgentConfig(
+                session,
+                dirs,
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_HOTSWAP, "true")),
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, "true")),
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_OVERLAY, "true")));

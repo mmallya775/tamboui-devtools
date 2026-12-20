@@ -35,7 +35,9 @@ public final class DevConfig {
 
     private DevConfig(Builder b) {
         this.mainClass = Objects.requireNonNull(b.mainClass, "mainClass");
-        this.classesDir = Objects.requireNonNull(b.classesDir, "classesDir").toAbsolutePath().normalize();
+        this.classesDir = Objects.requireNonNull(b.classesDir, "classesDir")
+                .toAbsolutePath()
+                .normalize();
         this.appArgs = List.copyOf(b.appArgs);
         this.jvmArgs = List.copyOf(b.jvmArgs);
         this.runtimeClasspath = absolute(b.runtimeClasspath.isEmpty() ? List.of(classesDir) : b.runtimeClasspath);
@@ -45,10 +47,14 @@ public final class DevConfig {
         this.release = b.release == null || b.release.isBlank() ? null : b.release;
         this.encoding = b.encoding == null || b.encoding.isBlank() ? "UTF-8" : b.encoding;
         this.compilerArgs = List.copyOf(b.compilerArgs);
-        this.workingDir = (b.workingDir != null ? b.workingDir : Path.of("")).toAbsolutePath().normalize();
+        this.workingDir = (b.workingDir != null ? b.workingDir : Path.of(""))
+                .toAbsolutePath()
+                .normalize();
         this.sessionDir = (b.sessionDir != null ? b.sessionDir : classesDir.resolveSibling("tamboui-dev"))
-                .toAbsolutePath().normalize();
-        this.javaExecutable = b.javaExecutable != null ? b.javaExecutable
+                .toAbsolutePath()
+                .normalize();
+        this.javaExecutable = b.javaExecutable != null
+                ? b.javaExecutable
                 : Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java");
         this.environment = Map.copyOf(b.environment);
         this.hotswap = b.hotswap;
@@ -72,7 +78,10 @@ public final class DevConfig {
     }
 
     private static List<Path> absolute(List<Path> paths) {
-        return paths.stream().map(p -> p.toAbsolutePath().normalize()).distinct().toList();
+        return paths.stream()
+                .map(p -> p.toAbsolutePath().normalize())
+                .distinct()
+                .toList();
     }
 
     static boolean isWindows() {
@@ -101,65 +110,121 @@ public final class DevConfig {
         private boolean overlay = true;
         private boolean fastStartup = true;
 
-        private Builder() {
-        }
+        private Builder() {}
 
         /** @param v fully qualified main class @return this */
-        public Builder mainClass(String v) { mainClass = v; return this; }
+        public Builder mainClass(String v) {
+            mainClass = v;
+            return this;
+        }
 
         /** @param v program arguments @return this */
-        public Builder appArgs(List<String> v) { appArgs.addAll(v); return this; }
+        public Builder appArgs(List<String> v) {
+            appArgs.addAll(v);
+            return this;
+        }
 
         /** @param v extra JVM options for the app @return this */
-        public Builder jvmArgs(List<String> v) { jvmArgs.addAll(v); return this; }
+        public Builder jvmArgs(List<String> v) {
+            jvmArgs.addAll(v);
+            return this;
+        }
 
         /** @param v classpath to run the app with (must contain the classes directory) @return this */
-        public Builder runtimeClasspath(List<Path> v) { runtimeClasspath.addAll(v); return this; }
+        public Builder runtimeClasspath(List<Path> v) {
+            runtimeClasspath.addAll(v);
+            return this;
+        }
 
         /** @param v classpath to compile changed sources against; defaults to the runtime one @return this */
-        public Builder compileClasspath(List<Path> v) { compileClasspath.addAll(v); return this; }
+        public Builder compileClasspath(List<Path> v) {
+            compileClasspath.addAll(v);
+            return this;
+        }
 
         /** @param v Java source roots to watch and compile @return this */
-        public Builder sourceDirs(List<Path> v) { sourceDirs.addAll(v); return this; }
+        public Builder sourceDirs(List<Path> v) {
+            sourceDirs.addAll(v);
+            return this;
+        }
 
         /** @param v resource roots to watch and copy @return this */
-        public Builder resourceDirs(List<Path> v) { resourceDirs.addAll(v); return this; }
+        public Builder resourceDirs(List<Path> v) {
+            resourceDirs.addAll(v);
+            return this;
+        }
 
         /** @param v the compiled-classes output directory @return this */
-        public Builder classesDir(Path v) { classesDir = v; return this; }
+        public Builder classesDir(Path v) {
+            classesDir = v;
+            return this;
+        }
 
         /** @param v javac --release value, or null @return this */
-        public Builder release(String v) { release = v; return this; }
+        public Builder release(String v) {
+            release = v;
+            return this;
+        }
 
         /** @param v source encoding, UTF-8 by default @return this */
-        public Builder encoding(String v) { encoding = v; return this; }
+        public Builder encoding(String v) {
+            encoding = v;
+            return this;
+        }
 
         /** @param v extra javac options @return this */
-        public Builder compilerArgs(List<String> v) { compilerArgs.addAll(v); return this; }
+        public Builder compilerArgs(List<String> v) {
+            compilerArgs.addAll(v);
+            return this;
+        }
 
         /** @param v working directory of the app @return this */
-        public Builder workingDir(Path v) { workingDir = v; return this; }
+        public Builder workingDir(Path v) {
+            workingDir = v;
+            return this;
+        }
 
         /** @param v session directory; defaults to a "tamboui-dev" sibling of the classes dir @return this */
-        public Builder sessionDir(Path v) { sessionDir = v; return this; }
+        public Builder sessionDir(Path v) {
+            sessionDir = v;
+            return this;
+        }
 
         /** @param v java launcher to run the app with @return this */
-        public Builder javaExecutable(Path v) { javaExecutable = v; return this; }
+        public Builder javaExecutable(Path v) {
+            javaExecutable = v;
+            return this;
+        }
 
         /** @param v extra environment variables for the app @return this */
-        public Builder environment(Map<String, String> v) { environment.putAll(v); return this; }
+        public Builder environment(Map<String, String> v) {
+            environment.putAll(v);
+            return this;
+        }
 
         /** @param v try hot swapping before restarting (default true) @return this */
-        public Builder hotswap(boolean v) { hotswap = v; return this; }
+        public Builder hotswap(boolean v) {
+            hotswap = v;
+            return this;
+        }
 
         /** @param v restart when a resource changes (default true) @return this */
-        public Builder restartOnResourceChange(boolean v) { restartOnResourceChange = v; return this; }
+        public Builder restartOnResourceChange(boolean v) {
+            restartOnResourceChange = v;
+            return this;
+        }
 
         /** @param v draw the status badge into the app (default true) @return this */
-        public Builder overlay(boolean v) { overlay = v; return this; }
+        public Builder overlay(boolean v) {
+            overlay = v;
+            return this;
+        }
 
         /** @param v use JVM flags that favour startup time (default true) @return this */
-        public Builder fastStartup(boolean v) { fastStartup = v; return this; }
+        public Builder fastStartup(boolean v) {
+            fastStartup = v;
+            return this;
+        }
 
         /** @return the config */
         public DevConfig build() {

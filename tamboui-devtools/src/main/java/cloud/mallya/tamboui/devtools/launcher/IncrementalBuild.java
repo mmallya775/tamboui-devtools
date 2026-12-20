@@ -1,8 +1,8 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -33,8 +33,7 @@ final class IncrementalBuild {
      * @param result   javac outcome of the last pass
      * @param compiled every source that was compiled (saved, retried and dependent ones)
      */
-    record Outcome(SourceCompiler.Result result, List<Path> compiled) {
-    }
+    record Outcome(SourceCompiler.Result result, List<Path> compiled) {}
 
     private final DevConfig config;
     private final SourceCompiler compiler;
@@ -52,18 +51,21 @@ final class IncrementalBuild {
      * JIT-compiled before the first real save instead of during it.
      */
     void warmUp() {
-        Thread thread = new Thread(() -> {
-            try {
-                Path dir = clean(config.sessionDir.resolve("warmup"));
-                Path source = dir.resolve("Warmup.java");
-                Files.writeString(source, "class Warmup { String s() { return java.util.List.of(1).toString(); } }");
-                compiler.compile(List.of(source), dir.resolve("out"));
-                clean(dir);
-                Files.delete(dir);
-            } catch (IOException | RuntimeException ignored) {
-                // only an optimisation
-            }
-        }, "tamboui-dev-javac-warmup");
+        Thread thread = new Thread(
+                () -> {
+                    try {
+                        Path dir = clean(config.sessionDir.resolve("warmup"));
+                        Path source = dir.resolve("Warmup.java");
+                        Files.writeString(
+                                source, "class Warmup { String s() { return java.util.List.of(1).toString(); } }");
+                        compiler.compile(List.of(source), dir.resolve("out"));
+                        clean(dir);
+                        Files.delete(dir);
+                    } catch (IOException | RuntimeException ignored) {
+                        // only an optimisation
+                    }
+                },
+                "tamboui-dev-javac-warmup");
         thread.setDaemon(true);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
@@ -155,10 +157,11 @@ final class IncrementalBuild {
     private java.util.Optional<Path> sourceOf(String internalName, byte[] bytes) {
         int slash = internalName.lastIndexOf('/');
         String pkg = slash < 0 ? "" : internalName.substring(0, slash + 1);
-        return ClassApi.sourceFile(bytes).flatMap(file -> config.sourceDirs.stream()
-                .map(dir -> dir.resolve(pkg + file))
-                .filter(Files::isRegularFile)
-                .findFirst());
+        return ClassApi.sourceFile(bytes)
+                .flatMap(file -> config.sourceDirs.stream()
+                        .map(dir -> dir.resolve(pkg + file))
+                        .filter(Files::isRegularFile)
+                        .findFirst());
     }
 
     /** Matches the simple names of the classes as whole words, ignoring anonymous classes. */
@@ -205,7 +208,9 @@ final class IncrementalBuild {
     }
 
     private static List<Path> classFiles(Path dir) throws IOException {
-        return allFiles(dir).stream().filter(p -> p.getFileName().toString().endsWith(".class")).toList();
+        return allFiles(dir).stream()
+                .filter(p -> p.getFileName().toString().endsWith(".class"))
+                .toList();
     }
 
     private static List<Path> allFiles(Path dir) throws IOException {
@@ -234,5 +239,4 @@ final class IncrementalBuild {
         String s = relativeClassFile.toString().replace('\\', '/');
         return s.substring(0, s.length() - ".class".length());
     }
-
 }

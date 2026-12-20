@@ -21,8 +21,7 @@ import java.util.List;
  */
 public final class DevLauncher {
 
-    private DevLauncher() {
-    }
+    private DevLauncher() {}
 
     /**
      * @param args see {@link #usage()}
@@ -55,8 +54,14 @@ public final class DevLauncher {
                     b.appArgs(Arrays.asList(args).subList(i + 1, args.length));
                     i = args.length;
                 }
-                case "--main" -> { b.mainClass(value(args, ++i, a)); sawMain = true; }
-                case "--classes" -> { b.classesDir(Path.of(value(args, ++i, a))); sawClasses = true; }
+                case "--main" -> {
+                    b.mainClass(value(args, ++i, a));
+                    sawMain = true;
+                }
+                case "--classes" -> {
+                    b.classesDir(Path.of(value(args, ++i, a)));
+                    sawClasses = true;
+                }
                 case "--classpath", "-cp" -> b.runtimeClasspath(paths(value(args, ++i, a)));
                 case "--compile-classpath" -> b.compileClasspath(paths(value(args, ++i, a)));
                 case "--sources" -> sourceDirs.addAll(paths(value(args, ++i, a)));
@@ -98,27 +103,30 @@ public final class DevLauncher {
     }
 
     private static List<Path> paths(String joined) {
-        return Arrays.stream(joined.split(File.pathSeparator)).filter(s -> !s.isBlank()).map(Path::of).toList();
+        return Arrays.stream(joined.split(File.pathSeparator))
+                .filter(s -> !s.isBlank())
+                .map(Path::of)
+                .toList();
     }
 
     static String usage() {
         return """
-                usage: DevLauncher --main <class> --classes <dir> [options] [-- app args]
-                  --classpath <cp>          runtime classpath of the app (defaults to --classes)
-                  --compile-classpath <cp>  classpath for compiling changes (defaults to --classpath)
-                  --sources <dirs>          source roots to watch (default src/main/java)
-                  --resources <dirs>        resource roots to watch (default src/main/resources)
-                  --release <n>             javac --release
-                  --encoding <enc>          source encoding (default UTF-8)
-                  --jvm-arg <arg>           extra JVM option for the app (repeatable)
-                  --compiler-arg <arg>      extra javac option (repeatable)
-                  --session <dir>           session dir (default: tamboui-dev next to --classes)
-                  --workdir <dir>           working directory of the app
-                  --java <path>             java executable for the app
-                  --no-hotswap              always restart instead of hot swapping
-                  --no-overlay              do not draw the status badge into the app
-                  --no-resource-restart     do not restart when resources change
-                  --no-fast-startup         do not add startup-oriented JVM flags
-                """;
+            usage: DevLauncher --main <class> --classes <dir> [options] [-- app args]
+              --classpath <cp>          runtime classpath of the app (defaults to --classes)
+              --compile-classpath <cp>  classpath for compiling changes (defaults to --classpath)
+              --sources <dirs>          source roots to watch (default src/main/java)
+              --resources <dirs>        resource roots to watch (default src/main/resources)
+              --release <n>             javac --release
+              --encoding <enc>          source encoding (default UTF-8)
+              --jvm-arg <arg>           extra JVM option for the app (repeatable)
+              --compiler-arg <arg>      extra javac option (repeatable)
+              --session <dir>           session dir (default: tamboui-dev next to --classes)
+              --workdir <dir>           working directory of the app
+              --java <path>             java executable for the app
+              --no-hotswap              always restart instead of hot swapping
+              --no-overlay              do not draw the status badge into the app
+              --no-resource-restart     do not restart when resources change
+              --no-fast-startup         do not add startup-oriented JVM flags
+            """;
     }
 }

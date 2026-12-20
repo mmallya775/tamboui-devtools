@@ -1,7 +1,6 @@
 package cloud.mallya.tamboui.devtools;
 
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -47,8 +46,7 @@ public final class DevState {
     private static final Map<String, Object> live = new LinkedHashMap<>();
     private static boolean hookInstalled;
 
-    private DevState() {
-    }
+    private DevState() {}
 
     /**
      * @return true when running under the TamboUI dev supervisor

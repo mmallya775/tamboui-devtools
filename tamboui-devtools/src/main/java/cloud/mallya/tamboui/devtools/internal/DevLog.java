@@ -45,8 +45,8 @@ public final class DevLog {
         if (file != null) {
             String line = LocalTime.now().format(TIME) + " [" + source + "] " + message + System.lineSeparator();
             try {
-                Files.writeString(file, line, StandardCharsets.UTF_8,
-                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                Files.writeString(
+                        file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             } catch (IOException ignored) {
                 // logging must never break the app
             }

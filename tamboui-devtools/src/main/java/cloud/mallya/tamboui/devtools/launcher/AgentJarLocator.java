@@ -1,7 +1,6 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
 import cloud.mallya.tamboui.devtools.agent.DevAgent;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URISyntaxException;
@@ -19,8 +18,7 @@ import java.util.stream.Stream;
  */
 public final class AgentJarLocator {
 
-    private AgentJarLocator() {
-    }
+    private AgentJarLocator() {}
 
     /**
      * @param workDir where to pack a jar if needed
@@ -30,7 +28,11 @@ public final class AgentJarLocator {
     public static Path locate(Path workDir) throws IOException {
         Path location;
         try {
-            location = Path.of(DevAgent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            location = Path.of(DevAgent.class
+                    .getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation()
+                    .toURI());
         } catch (URISyntaxException | NullPointerException e) {
             throw new IOException("cannot locate the tamboui-devtools agent", e);
         }
@@ -49,8 +51,8 @@ public final class AgentJarLocator {
         attrs.putValue("Can-Retransform-Classes", "true");
         Files.createDirectories(jar.getParent());
         try (OutputStream file = Files.newOutputStream(jar);
-             JarOutputStream out = new JarOutputStream(file, manifest);
-             Stream<Path> files = Files.walk(classes)) {
+                JarOutputStream out = new JarOutputStream(file, manifest);
+                Stream<Path> files = Files.walk(classes)) {
             for (Path p : files.filter(Files::isRegularFile).toList()) {
                 String name = classes.relativize(p).toString().replace('\\', '/');
                 if (name.equals("META-INF/MANIFEST.MF")) {

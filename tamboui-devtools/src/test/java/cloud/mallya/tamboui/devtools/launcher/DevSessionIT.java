@@ -1,11 +1,12 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.testsupport.Javac;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -13,11 +14,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Drives a whole dev session the way a user would: by editing source files. The app is a plain
@@ -27,22 +26,22 @@ import static org.junit.jupiter.api.Assertions.fail;
 class DevSessionIT {
 
     private static final String MAIN = """
-            package app;
-            import java.nio.file.*;
-            public class Main {
-                static class State implements java.io.Serializable { int ticks; }
-                public static void main(String[] args) throws Exception {
-                    State state = cloud.mallya.tamboui.devtools.DevState.retain("state", State::new);
-                    Path out = Path.of("out.txt");
-                    while (!Files.exists(Path.of("stop"))) {
-                        state.ticks++;
-                        Files.writeString(out, ProcessHandle.current().pid() + " " + state.ticks + " "
-                                + Greeter.message() + "\\n");
-                        Thread.sleep(50);
-                    }
+        package app;
+        import java.nio.file.*;
+        public class Main {
+            static class State implements java.io.Serializable { int ticks; }
+            public static void main(String[] args) throws Exception {
+                State state = cloud.mallya.tamboui.devtools.DevState.retain("state", State::new);
+                Path out = Path.of("out.txt");
+                while (!Files.exists(Path.of("stop"))) {
+                    state.ticks++;
+                    Files.writeString(out, ProcessHandle.current().pid() + " " + state.ticks + " "
+                            + Greeter.message() + "\\n");
+                    Thread.sleep(50);
                 }
             }
-            """;
+        }
+        """;
 
     @TempDir
     Path project;
@@ -91,7 +90,8 @@ class DevSessionIT {
 
         // Structural edit: restart in a new JVM, DevState keeps counting.
         int ticksBefore = Integer.parseInt(await("v2")[1]);
-        Files.writeString(src.resolve("app/Greeter.java"),
+        Files.writeString(
+                src.resolve("app/Greeter.java"),
                 "package app;\npublic class Greeter {\n static String extra = \"v3\";\n"
                         + " public static String message() { return extra; }\n}\n");
         String[] v3 = await("v3");
@@ -132,7 +132,8 @@ class DevSessionIT {
             }
             Thread.sleep(50);
         }
-        fail("app never printed " + message + "; last: " + String.join(" ", String.valueOf(read() == null ? "-" : String.join(" ", read()))));
+        fail("app never printed " + message + "; last: "
+                + String.join(" ", String.valueOf(read() == null ? "-" : String.join(" ", read()))));
         return null;
     }
 

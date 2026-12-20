@@ -51,14 +51,14 @@ public final class DirectoryWatcher implements AutoCloseable {
      * @param listener receives each non-empty batch of changes, on the watcher thread
      * @throws IOException if the watch service cannot be created
      */
-    public DirectoryWatcher(String name, List<Path> roots, Duration debounce,
-                            Consumer<List<FileChange>> listener) throws IOException {
+    public DirectoryWatcher(String name, List<Path> roots, Duration debounce, Consumer<List<FileChange>> listener)
+            throws IOException {
         this.roots = roots.stream().map(p -> p.toAbsolutePath().normalize()).toList();
         this.debounce = debounce;
         this.listener = listener;
         this.watchService = FileSystems.getDefault().newWatchService();
-        this.fallbackScanMillis = watchService.getClass().getName().contains("Polling")
-                ? POLLING_SCAN_MILLIS : FALLBACK_SCAN_MILLIS;
+        this.fallbackScanMillis =
+                watchService.getClass().getName().contains("Polling") ? POLLING_SCAN_MILLIS : FALLBACK_SCAN_MILLIS;
         this.snapshot = DirectorySnapshot.take(this.roots);
         registerAll();
         this.thread = new Thread(this::loop, name);
@@ -138,7 +138,8 @@ public final class DirectoryWatcher implements AutoCloseable {
             return;
         }
         try {
-            dir.register(watchService,
+            dir.register(
+                    watchService,
                     StandardWatchEventKinds.ENTRY_CREATE,
                     StandardWatchEventKinds.ENTRY_MODIFY,
                     StandardWatchEventKinds.ENTRY_DELETE);

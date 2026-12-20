@@ -1,22 +1,21 @@
 package cloud.mallya.tamboui.devtools.agent;
 
-import cloud.mallya.tamboui.devtools.launcher.AgentPoke;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.nio.file.Path;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import cloud.mallya.tamboui.devtools.launcher.AgentPoke;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class PokeServerTest {
 
     @Test
     void pokeRunsTheHandlerBeforeReturning(@TempDir Path session) {
         AtomicInteger scans = new AtomicInteger();
-        PokeServer.start(session, scans::incrementAndGet, m -> { });
+        PokeServer.start(session, scans::incrementAndGet, m -> {});
 
         assertTrue(AgentPoke.poke(session));
         assertEquals(1, scans.get(), "poke must wait until the agent handled it");

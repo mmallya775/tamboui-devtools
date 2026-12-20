@@ -5,7 +5,6 @@ import cloud.mallya.tamboui.devtools.internal.DevLog;
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.watch.DirectoryWatcher;
 import cloud.mallya.tamboui.devtools.watch.FileChange;
-
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
@@ -30,12 +29,11 @@ public final class DevAgent {
     private static final AtomicBoolean RESTARTING = new AtomicBoolean();
 
     private static AgentConfig config;
-    private static AgentLogger log = message -> { };
+    private static AgentLogger log = message -> {};
     private static HotSwapper swapper;
     private static UiHooks ui = UiHooks.NONE;
 
-    private DevAgent() {
-    }
+    private DevAgent() {}
 
     /**
      * Agent entry point.
@@ -69,29 +67,40 @@ public final class DevAgent {
 
         DirectoryWatcher watcher;
         try {
-            watcher = new DirectoryWatcher("tamboui-dev-classes", config.classesDirs(), Duration.ofMillis(250),
-                    DevAgent::onClassesChanged).start();
+            watcher = new DirectoryWatcher(
+                            "tamboui-dev-classes",
+                            config.classesDirs(),
+                            Duration.ofMillis(250),
+                            DevAgent::onClassesChanged)
+                    .start();
         } catch (IOException e) {
             log.info("cannot watch " + config.classesDirs() + ": " + e);
             return;
         }
-        java.net.ServerSocket pokeServer = PokeServer.start(session, () -> {
-            ui.refreshStatus();
-            watcher.scanNow();
-        }, log);
+        java.net.ServerSocket pokeServer = PokeServer.start(
+                session,
+                () -> {
+                    ui.refreshStatus();
+                    watcher.scanNow();
+                },
+                log);
         // A thread blocked in native I/O (the watch service poll, accept) makes JVM exit take
         // ~300 ms longer; closing them first keeps quitting and restarting the app fast.
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            watcher.close();
-            if (pokeServer != null) {
-                try {
-                    pokeServer.close();
-                } catch (IOException ignored) {
-                    // exiting anyway
-                }
-            }
-        }, "tamboui-dev-agent-shutdown"));
-        log.info("agent ready (hotswap=" + config.hotswap() + ", pid=" + ProcessHandle.current().pid() + ")");
+        Runtime.getRuntime()
+                .addShutdownHook(new Thread(
+                        () -> {
+                            watcher.close();
+                            if (pokeServer != null) {
+                                try {
+                                    pokeServer.close();
+                                } catch (IOException ignored) {
+                                    // exiting anyway
+                                }
+                            }
+                        },
+                        "tamboui-dev-agent-shutdown"));
+        log.info("agent ready (hotswap=" + config.hotswap() + ", pid="
+                + ProcessHandle.current().pid() + ")");
     }
 
     static void runnerStarted(Object runner) {
@@ -123,7 +132,7 @@ public final class DevAgent {
         }
         switch (swapper.swap(classes)) {
             case HotSwapper.Result.NothingToDo n ->
-                    log.info("compiled classes not loaded yet, nothing to swap: " + describe(classes));
+                log.info("compiled classes not loaded yet, nothing to swap: " + describe(classes));
             case HotSwapper.Result.Swapped s -> {
                 log.info("hot-swapped " + s.classNames().size() + " class(es): " + s.classNames());
                 boolean recovered = false;
@@ -173,14 +182,16 @@ public final class DevAgent {
         // Give the app a moment to leave its run loop and restore the terminal itself; then make
         // sure the JVM goes away even if non-daemon threads keep it alive. Shutdown hooks (TamboUI's
         // terminal cleanup, DevState) run either way.
-        Thread exit = new Thread(() -> {
-            try {
-                Thread.sleep(runners.isEmpty() ? 0 : 1_500);
-            } catch (InterruptedException ignored) {
-                // exit now
-            }
-            System.exit(0);
-        }, "tamboui-dev-restart");
+        Thread exit = new Thread(
+                () -> {
+                    try {
+                        Thread.sleep(runners.isEmpty() ? 0 : 1_500);
+                    } catch (InterruptedException ignored) {
+                        // exit now
+                    }
+                    System.exit(0);
+                },
+                "tamboui-dev-restart");
         exit.setDaemon(true);
         exit.start();
     }

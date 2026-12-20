@@ -13,7 +13,9 @@ public record FileChange(Path root, Path relative, Kind kind) {
 
     /** Kinds of change. */
     public enum Kind {
-        ADDED, MODIFIED, REMOVED
+        ADDED,
+        MODIFIED,
+        REMOVED
     }
 
     /**

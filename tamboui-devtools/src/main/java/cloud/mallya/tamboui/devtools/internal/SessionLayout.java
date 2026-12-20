@@ -39,8 +39,7 @@ public final class SessionLayout {
     public static final String KEY_RESTART_ON_RESOURCE_CHANGE = "restartOnResourceChange";
     public static final String KEY_OVERLAY = "overlay";
 
-    private SessionLayout() {
-    }
+    private SessionLayout() {}
 
     /**
      * Returns the session directory of the current JVM, or {@code null} when not running under the

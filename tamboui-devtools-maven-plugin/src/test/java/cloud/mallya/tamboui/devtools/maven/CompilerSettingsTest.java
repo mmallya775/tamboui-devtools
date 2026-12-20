@@ -1,31 +1,31 @@
 package cloud.mallya.tamboui.devtools.maven;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.StringReader;
+import java.util.List;
+import java.util.Properties;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.PluginExecution;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
 import org.codehaus.plexus.util.xml.Xpp3DomBuilder;
 import org.junit.jupiter.api.Test;
 
-import java.io.StringReader;
-import java.util.List;
-import java.util.Properties;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 class CompilerSettingsTest {
 
     @Test
     void readsTheCompilerPluginConfiguration() throws Exception {
         Plugin plugin = plugin("""
-                <configuration>
-                  <release>21</release>
-                  <parameters>true</parameters>
-                  <enablePreview>true</enablePreview>
-                  <compilerArgs><arg>-Xlint:all</arg><arg>-Werror</arg></compilerArgs>
-                </configuration>""");
+            <configuration>
+              <release>21</release>
+              <parameters>true</parameters>
+              <enablePreview>true</enablePreview>
+              <compilerArgs><arg>-Xlint:all</arg><arg>-Werror</arg></compilerArgs>
+            </configuration>\
+            """);
 
         CompilerSettings s = CompilerSettings.from(plugin, new Properties());
 
@@ -62,8 +62,8 @@ class CompilerSettingsTest {
 
     @Test
     void previewWithoutReleaseUsesTheRunningJdk() throws Exception {
-        CompilerSettings s = CompilerSettings.from(plugin("<configuration><enablePreview>true</enablePreview></configuration>"),
-                new Properties());
+        CompilerSettings s = CompilerSettings.from(
+                plugin("<configuration><enablePreview>true</enablePreview></configuration>"), new Properties());
         assertEquals(Integer.toString(Runtime.version().feature()), s.release());
     }
 

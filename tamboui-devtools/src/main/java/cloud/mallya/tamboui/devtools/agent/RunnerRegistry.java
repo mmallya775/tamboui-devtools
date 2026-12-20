@@ -16,8 +16,7 @@ public final class RunnerRegistry {
     private static final List<WeakReference<Object>> RUNNERS = new CopyOnWriteArrayList<>();
     private static final List<Consumer<Object>> LISTENERS = new CopyOnWriteArrayList<>();
 
-    private RunnerRegistry() {
-    }
+    private RunnerRegistry() {}
 
     /**
      * Called at the end of every {@code TuiRunner} constructor.

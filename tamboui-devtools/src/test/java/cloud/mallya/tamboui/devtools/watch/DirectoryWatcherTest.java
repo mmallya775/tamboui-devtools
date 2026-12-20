@@ -1,7 +1,8 @@
 package cloud.mallya.tamboui.devtools.watch;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,10 +12,8 @@ import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class DirectoryWatcherTest {
 
@@ -28,15 +27,14 @@ class DirectoryWatcherTest {
         DirectorySnapshot before = DirectorySnapshot.take(List.of(dir));
 
         Thread.sleep(20);
-        Files.writeString(dir.resolve("a.txt"), "one");          // same content, new mtime
+        Files.writeString(dir.resolve("a.txt"), "one"); // same content, new mtime
         Files.writeString(dir.resolve("b.txt"), "changed");
         Files.createDirectories(dir.resolve("pkg"));
         Files.writeString(dir.resolve("pkg/c.txt"), "new");
 
         List<FileChange> changes = before.changesTo(before.rescan(List.of(dir)));
-        Set<String> described = changes.stream()
-                .map(c -> c.kind() + " " + c.unixPath())
-                .collect(Collectors.toSet());
+        Set<String> described =
+                changes.stream().map(c -> c.kind() + " " + c.unixPath()).collect(Collectors.toSet());
         assertEquals(Set.of("MODIFIED b.txt", "ADDED pkg/c.txt"), described);
     }
 
@@ -53,15 +51,17 @@ class DirectoryWatcherTest {
     @Test
     void watcherReportsChangesInNewSubdirectories() throws Exception {
         LinkedBlockingQueue<List<FileChange>> batches = new LinkedBlockingQueue<>();
-        try (DirectoryWatcher watcher = new DirectoryWatcher("test-watch", List.of(dir),
-                Duration.ofMillis(50), batches::add).start()) {
+        try (DirectoryWatcher watcher =
+                new DirectoryWatcher("test-watch", List.of(dir), Duration.ofMillis(50), batches::add).start()) {
             Files.createDirectories(dir.resolve("x/y"));
             Files.writeString(dir.resolve("x/y/Z.java"), "class Z {}");
 
             List<FileChange> batch = batches.poll(5, TimeUnit.SECONDS);
             assertNotNull(batch, "no change reported");
-            assertTrue(batch.stream().anyMatch(c -> c.unixPath().equals("x/y/Z.java")
-                    && c.kind() == FileChange.Kind.ADDED), batch.toString());
+            assertTrue(
+                    batch.stream()
+                            .anyMatch(c -> c.unixPath().equals("x/y/Z.java") && c.kind() == FileChange.Kind.ADDED),
+                    batch.toString());
 
             Files.writeString(dir.resolve("x/y/Z.java"), "class Z { int a; }");
             batch = batches.poll(5, TimeUnit.SECONDS);

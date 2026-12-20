@@ -18,8 +18,7 @@ import java.util.TreeSet;
  */
 final class ClassApi {
 
-    private ClassApi() {
-    }
+    private ClassApi() {}
 
     /**
      * A string that changes whenever a change to the class can affect code compiled against it:
@@ -33,30 +32,38 @@ final class ClassApi {
         parts.add("super " + model.superclass().map(ClassEntry::asInternalName).orElse("-"));
         model.interfaces().forEach(i -> parts.add("implements " + i.asInternalName()));
         model.findAttribute(Attributes.signature()).ifPresent(s -> parts.add("signature " + s.signature()));
-        model.findAttribute(Attributes.permittedSubclasses()).ifPresent(p ->
-                p.permittedSubclasses().forEach(c -> parts.add("permits " + c.asInternalName())));
-        model.findAttribute(Attributes.record()).ifPresent(r ->
-                r.components().forEach(c -> parts.add("component " + c.name() + c.descriptor())));
+        model.findAttribute(Attributes.permittedSubclasses())
+                .ifPresent(p -> p.permittedSubclasses().forEach(c -> parts.add("permits " + c.asInternalName())));
+        model.findAttribute(Attributes.record())
+                .ifPresent(r -> r.components().forEach(c -> parts.add("component " + c.name() + c.descriptor())));
         for (FieldModel f : model.fields()) {
             if (f.flags().has(AccessFlag.PRIVATE)) {
                 continue;
             }
-            StringBuilder s = new StringBuilder("field ").append(f.flags().flagsMask()).append(' ')
-                    .append(f.fieldName()).append(' ').append(f.fieldType());
+            StringBuilder s = new StringBuilder("field ")
+                    .append(f.flags().flagsMask())
+                    .append(' ')
+                    .append(f.fieldName())
+                    .append(' ')
+                    .append(f.fieldType());
             f.findAttribute(Attributes.signature()).ifPresent(a -> s.append(' ').append(a.signature()));
-            f.findAttribute(Attributes.constantValue()).ifPresent(a ->
-                    s.append(" = ").append(a.constant().constantValue()));
+            f.findAttribute(Attributes.constantValue())
+                    .ifPresent(a -> s.append(" = ").append(a.constant().constantValue()));
             parts.add(s.toString());
         }
         for (MethodModel m : model.methods()) {
             if (m.flags().has(AccessFlag.PRIVATE)) {
                 continue;
             }
-            StringBuilder s = new StringBuilder("method ").append(m.flags().flagsMask()).append(' ')
-                    .append(m.methodName()).append(m.methodType());
+            StringBuilder s = new StringBuilder("method ")
+                    .append(m.flags().flagsMask())
+                    .append(' ')
+                    .append(m.methodName())
+                    .append(m.methodType());
             m.findAttribute(Attributes.signature()).ifPresent(a -> s.append(' ').append(a.signature()));
-            m.findAttribute(Attributes.exceptions()).ifPresent(a ->
-                    a.exceptions().forEach(e -> s.append(" throws ").append(e.asInternalName())));
+            m.findAttribute(Attributes.exceptions())
+                    .ifPresent(a ->
+                            a.exceptions().forEach(e -> s.append(" throws ").append(e.asInternalName())));
             parts.add(s.toString());
         }
         return String.join("\n", parts);
@@ -76,7 +83,9 @@ final class ClassApi {
 
     /** The source file name recorded by javac (e.g. "View.java"), if present. */
     static Optional<String> sourceFile(byte[] bytes) {
-        return ClassFile.of().parse(bytes).findAttribute(Attributes.sourceFile())
+        return ClassFile.of()
+                .parse(bytes)
+                .findAttribute(Attributes.sourceFile())
                 .map(a -> a.sourceFile().stringValue());
     }
 }

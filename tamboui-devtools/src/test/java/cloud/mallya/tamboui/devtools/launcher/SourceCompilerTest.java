@@ -1,15 +1,14 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SourceCompilerTest {
 
@@ -23,7 +22,11 @@ class SourceCompilerTest {
         Path a = write(src, "p/A.java", "package p; public class A { public static int x() { return 1; } }");
         Path b = write(src, "p/B.java", "package p; public class B { int y() { return A.x(); } }");
         SourceCompiler compiler = new SourceCompiler(DevConfig.builder()
-                .mainClass("p.B").classesDir(classes).sourceDirs(List.of(src)).release("25").build());
+                .mainClass("p.B")
+                .classesDir(classes)
+                .sourceDirs(List.of(src))
+                .release("25")
+                .build());
 
         SourceCompiler.Result first = compiler.compile(List.of(a, b), classes);
         assertTrue(first.success(), first.report());
@@ -39,7 +42,10 @@ class SourceCompilerTest {
         Path src = project.resolve("src");
         Path broken = write(src, "p/C.java", "package p;\npublic class C {\n  int z() { return missing(); }\n}\n");
         SourceCompiler compiler = new SourceCompiler(DevConfig.builder()
-                .mainClass("p.C").classesDir(project.resolve("classes")).sourceDirs(List.of(src)).build());
+                .mainClass("p.C")
+                .classesDir(project.resolve("classes"))
+                .sourceDirs(List.of(src))
+                .build());
 
         SourceCompiler.Result result = compiler.compile(List.of(broken), project.resolve("classes"));
         assertFalse(result.success());

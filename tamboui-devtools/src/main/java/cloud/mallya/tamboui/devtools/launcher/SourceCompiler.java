@@ -1,11 +1,5 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
-import javax.tools.Diagnostic;
-import javax.tools.DiagnosticCollector;
-import javax.tools.JavaCompiler;
-import javax.tools.JavaFileObject;
-import javax.tools.StandardJavaFileManager;
-import javax.tools.ToolProvider;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
@@ -16,6 +10,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 
 /**
  * Compiles source files into an output directory, in process, with the JDK compiler, against the
@@ -30,8 +30,7 @@ final class SourceCompiler {
      * @param firstError one-line summary of the first error, or null
      * @param report     full diagnostics text
      */
-    record Result(boolean success, String firstError, String report) {
-    }
+    record Result(boolean success, String firstError, String report) {}
 
     private final DevConfig config;
     private final JavaCompiler javac;
@@ -69,7 +68,8 @@ final class SourceCompiler {
 
             StringWriter out = new StringWriter();
             Iterable<? extends JavaFileObject> units = files.getJavaFileObjectsFromPaths(sources);
-            boolean ok = javac.getTask(out, files, diagnostics, options, null, units).call();
+            boolean ok =
+                    javac.getTask(out, files, diagnostics, options, null, units).call();
 
             String report = diagnostics.getDiagnostics().stream()
                     .map(SourceCompiler::format)

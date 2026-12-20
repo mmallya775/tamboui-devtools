@@ -1,22 +1,21 @@
 package cloud.mallya.tamboui.devtools.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
 import cloud.mallya.tamboui.devtools.internal.SessionLayout;
 import cloud.mallya.tamboui.devtools.launcher.AgentJarLocator;
 import cloud.mallya.tamboui.devtools.testsupport.Javac;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Runs a plain (non-TUI) program with the agent attached and changes its classes underneath it.
@@ -24,16 +23,16 @@ import static org.junit.jupiter.api.Assertions.fail;
 class DevAgentIT {
 
     private static final String MAIN = """
-            package app;
-            public class Main {
-                public static void main(String[] args) throws Exception {
-                    for (int i = 0; i < 400; i++) {
-                        System.out.println(ProcessHandle.current().pid() + " " + Greeter.message());
-                        Thread.sleep(50);
-                    }
+        package app;
+        public class Main {
+            public static void main(String[] args) throws Exception {
+                for (int i = 0; i < 400; i++) {
+                    System.out.println(ProcessHandle.current().pid() + " " + Greeter.message());
+                    Thread.sleep(50);
                 }
             }
-            """;
+        }
+        """;
 
     private static String greeter(String body) {
         return "package app;\npublic class Greeter {\n" + body + "\n}\n";
@@ -59,13 +58,17 @@ class DevAgentIT {
         Path session = Files.createDirectories(tmp.resolve("session"));
         Javac.compile(src, classes, "app.Greeter", greeter("public static String message() { return \"v1\"; }"));
         Javac.compile(src, classes, "app.Main", MAIN);
-        Files.writeString(session.resolve(SessionLayout.CONFIG_FILE),
+        Files.writeString(
+                session.resolve(SessionLayout.CONFIG_FILE),
                 SessionLayout.KEY_CLASSES_DIRS + "=" + classes.toString().replace("\\", "\\\\") + "\n");
 
         Path agent = AgentJarLocator.locate(tmp);
-        process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-javaagent:" + agent + "=" + session,
-                "-cp", classes.toString(), "app.Main")
+        process = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-javaagent:" + agent + "=" + session,
+                        "-cp",
+                        classes.toString(),
+                        "app.Main")
                 .redirectErrorStream(true)
                 .start();
         Thread.ofVirtual().start(() -> {
@@ -85,8 +88,11 @@ class DevAgentIT {
         assertEquals(pid, second.split(" ")[0], "hot swap must not restart the JVM");
 
         // 2. Structural change (new field): the agent asks for a restart and exits.
-        Javac.compile(src, classes, "app.Greeter", greeter(
-                "static int added = 1;\npublic static String message() { return \"v3\"; }"));
+        Javac.compile(
+                src,
+                classes,
+                "app.Greeter",
+                greeter("static int added = 1;\npublic static String message() { return \"v3\"; }"));
         assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart");
         assertTrue(Files.exists(session.resolve(SessionLayout.RESTART_MARKER)), "restart marker missing");
         String log = Files.readString(session.resolve(SessionLayout.LOG_FILE));

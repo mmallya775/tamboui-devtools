@@ -1,6 +1,10 @@
 package cloud.mallya.tamboui.devtools.agent;
 
-import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
 import java.lang.classfile.ClassFile;
@@ -11,12 +15,7 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.ReturnInstruction;
 import java.util.ArrayList;
 import java.util.List;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 class TuiRunnerTransformerTest {
 
@@ -28,7 +27,8 @@ class TuiRunnerTransformerTest {
             original = in.readAllBytes();
         }
 
-        byte[] transformed = TuiRunnerTransformer.instrument(original, getClass().getClassLoader());
+        byte[] transformed =
+                TuiRunnerTransformer.instrument(original, getClass().getClassLoader());
 
         ClassModel model = ClassFile.of().parse(transformed);
         List<MethodModel> constructors = model.methods().stream()
@@ -44,19 +44,23 @@ class TuiRunnerTransformerTest {
                 if (elements.get(i) instanceof ReturnInstruction) {
                     returns++;
                     InvokeInstruction call = (InvokeInstruction) elements.get(i - 1);
-                    assertEquals(RunnerRegistry.class.getName().replace('.', '/'), call.owner().asInternalName());
+                    assertEquals(
+                            RunnerRegistry.class.getName().replace('.', '/'),
+                            call.owner().asInternalName());
                     assertEquals("register", call.name().stringValue());
                 }
             }
             assertTrue(returns > 0);
         }
         // The transformed class must still pass the verifier's structural checks.
-        assertTrue(ClassFile.of().verify(transformed).isEmpty(), () -> ClassFile.of().verify(transformed).toString());
+        assertTrue(
+                ClassFile.of().verify(transformed).isEmpty(),
+                () -> ClassFile.of().verify(transformed).toString());
     }
 
     @Test
     void otherClassesAreLeftAlone() {
-        TuiRunnerTransformer transformer = new TuiRunnerTransformer(m -> { });
+        TuiRunnerTransformer transformer = new TuiRunnerTransformer(m -> {});
         assertNull(transformer.transform(null, "com/acme/App", null, null, new byte[0]));
     }
 }

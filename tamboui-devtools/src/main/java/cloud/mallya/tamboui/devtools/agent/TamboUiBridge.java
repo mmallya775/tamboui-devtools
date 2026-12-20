@@ -3,7 +3,6 @@ package cloud.mallya.tamboui.devtools.agent;
 import dev.tamboui.layout.Size;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.ResizeEvent;
-
 import java.lang.reflect.Field;
 
 /**
@@ -12,8 +11,7 @@ import java.lang.reflect.Field;
  */
 final class TamboUiBridge {
 
-    private TamboUiBridge() {
-    }
+    private TamboUiBridge() {}
 
     /**
      * Forces a full redraw. A {@link ResizeEvent} is the one event the run loop always answers with

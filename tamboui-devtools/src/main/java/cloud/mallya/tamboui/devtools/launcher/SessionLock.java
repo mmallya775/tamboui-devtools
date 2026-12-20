@@ -27,8 +27,8 @@ final class SessionLock implements AutoCloseable {
 
     static SessionLock acquire(Path sessionDir) throws IOException {
         Files.createDirectories(sessionDir);
-        FileChannel channel = FileChannel.open(sessionDir.resolve(LOCK_FILE),
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        FileChannel channel =
+                FileChannel.open(sessionDir.resolve(LOCK_FILE), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         FileLock lock;
         try {
             lock = channel.tryLock();
@@ -37,8 +37,8 @@ final class SessionLock implements AutoCloseable {
         }
         if (lock == null) {
             channel.close();
-            throw new IOException("Another TamboUI dev session is already running for this project ("
-                    + sessionDir + "). Quit it first.");
+            throw new IOException("Another TamboUI dev session is already running for this project (" + sessionDir
+                    + "). Quit it first.");
         }
         return new SessionLock(channel, lock);
     }

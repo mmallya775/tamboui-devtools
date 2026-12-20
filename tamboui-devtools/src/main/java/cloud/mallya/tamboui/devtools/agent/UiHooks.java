@@ -6,8 +6,7 @@ package cloud.mallya.tamboui.devtools.agent;
  */
 interface UiHooks {
 
-    UiHooks NONE = new UiHooks() {
-    };
+    UiHooks NONE = new UiHooks() {};
 
     /**
      * A hot swap happened.
@@ -15,12 +14,10 @@ interface UiHooks {
      * @param classCount         number of redefined classes
      * @param recoveredFromError whether the swap took the app out of TamboUI's error screen
      */
-    default void notifySwap(int classCount, boolean recoveredFromError) {
-    }
+    default void notifySwap(int classCount, boolean recoveredFromError) {}
 
     /** The supervisor may have published a new compile status: read it now. */
-    default void refreshStatus() {
-    }
+    default void refreshStatus() {}
 
     /**
      * Installs the overlay into {@code runner}; keeps {@code current} if that fails.

@@ -1,20 +1,19 @@
 package cloud.mallya.tamboui.devtools;
 
-import cloud.mallya.tamboui.devtools.internal.SessionLayout;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.io.Serializable;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import cloud.mallya.tamboui.devtools.internal.SessionLayout;
+import java.io.Serializable;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class DevStateTest {
 
@@ -22,8 +21,7 @@ class DevStateTest {
         int value;
     }
 
-    record Settings(String theme, int width) implements Serializable {
-    }
+    record Settings(String theme, int width) implements Serializable {}
 
     @TempDir
     Path session;
@@ -98,21 +96,26 @@ class DevStateTest {
         System.setProperty(SessionLayout.SESSION_PROPERTY, session.toString());
         Path v1 = work.resolve("v1");
         Path v2 = work.resolve("v2");
-        cloud.mallya.tamboui.devtools.testsupport.Javac.compile(work.resolve("src1"), v1, "s.State",
+        cloud.mallya.tamboui.devtools.testsupport.Javac.compile(
+                work.resolve("src1"),
+                v1,
+                "s.State",
                 "package s; public class State implements java.io.Serializable { public int count; }");
         // v2 adds a field and a method: a different default serialVersionUID
         cloud.mallya.tamboui.devtools.testsupport.Javac.compile(work.resolve("src2"), v2, "s.State", """
-                package s;
-                public class State implements java.io.Serializable {
-                    public int count;
-                    public String label = "init";
-                    public int twice() { return count * 2; }
-                }
-                """);
+            package s;
+            public class State implements java.io.Serializable {
+                public int count;
+                public String label = "init";
+                public int twice() { return count * 2; }
+            }
+            """);
 
         ClassLoader original = Thread.currentThread().getContextClassLoader();
-        try (var loader1 = new java.net.URLClassLoader(new java.net.URL[] {v1.toUri().toURL()}, null);
-             var loader2 = new java.net.URLClassLoader(new java.net.URL[] {v2.toUri().toURL()}, null)) {
+        try (var loader1 = new java.net.URLClassLoader(
+                        new java.net.URL[] {v1.toUri().toURL()}, null);
+                var loader2 = new java.net.URLClassLoader(
+                        new java.net.URL[] {v2.toUri().toURL()}, null)) {
             Thread.currentThread().setContextClassLoader(loader1);
             Serializable before = DevState.retain("state", () -> newInstance(loader1));
             before.getClass().getField("count").setInt(before, 7);

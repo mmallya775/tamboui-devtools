@@ -1,8 +1,8 @@
 package com.example.counter;
 
+import cloud.mallya.tamboui.devtools.DevState;
 import dev.tamboui.tui.TuiRunner;
 import dev.tamboui.tui.event.KeyEvent;
-import cloud.mallya.tamboui.devtools.DevState;
 
 /**
  * A tiny TamboUI app to try hot reload with.
@@ -19,19 +19,23 @@ public class CounterApp {
         try (var tui = TuiRunner.create()) {
             tui.run(
                     (event, runner) -> switch (event) {
-                        case KeyEvent k when k.isQuit() || k.isCharIgnoreCase('q') -> {
+                        case KeyEvent k
+                        when k.isQuit() || k.isCharIgnoreCase('q') -> {
                             runner.quit();
                             yield false;
                         }
-                        case KeyEvent k when k.isChar('+') || k.isUp() -> {
+                        case KeyEvent k
+                        when k.isChar('+') || k.isUp() -> {
                             state.increment();
                             yield true;
                         }
-                        case KeyEvent k when k.isChar('-') || k.isDown() -> {
+                        case KeyEvent k
+                        when k.isChar('-') || k.isDown() -> {
                             state.decrement();
                             yield true;
                         }
-                        case KeyEvent k when k.isCharIgnoreCase('r') -> {
+                        case KeyEvent k
+                        when k.isCharIgnoreCase('r') -> {
                             state.reset();
                             yield true;
                         }

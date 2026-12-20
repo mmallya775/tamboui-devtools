@@ -10,13 +10,13 @@ import java.util.Set;
  */
 public final class IgnoredFiles {
 
-    private static final Set<String> NAMES = Set.of(".DS_Store", "Thumbs.db", "desktop.ini",
-            "4913" /* vim's write-permission probe */);
-    private static final String[] SUFFIXES = {"~", ".swp", ".swo", ".swx", ".tmp", ".bak",
-            "___jb_tmp___", "___jb_old___" /* IntelliJ safe write */};
+    private static final Set<String> NAMES =
+            Set.of(".DS_Store", "Thumbs.db", "desktop.ini", "4913" /* vim's write-permission probe */);
+    private static final String[] SUFFIXES = {
+        "~", ".swp", ".swo", ".swx", ".tmp", ".bak", "___jb_tmp___", "___jb_old___" /* IntelliJ safe write */
+    };
 
-    private IgnoredFiles() {
-    }
+    private IgnoredFiles() {}
 
     /**
      * @param file a file path
@@ -28,7 +28,8 @@ public final class IgnoredFiles {
             return false;
         }
         String name = fileName.toString();
-        if (NAMES.contains(name) || name.startsWith(".#") /* emacs lock */
+        if (NAMES.contains(name)
+                || name.startsWith(".#") /* emacs lock */
                 || (name.length() > 1 && name.startsWith("#") && name.endsWith("#")) /* emacs autosave */) {
             return true;
         }

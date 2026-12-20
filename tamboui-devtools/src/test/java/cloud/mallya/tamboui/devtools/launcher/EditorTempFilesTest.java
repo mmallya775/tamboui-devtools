@@ -1,17 +1,16 @@
 package cloud.mallya.tamboui.devtools.launcher;
 
-import cloud.mallya.tamboui.devtools.watch.FileChange;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import cloud.mallya.tamboui.devtools.watch.FileChange;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Files editors write next to the file being edited must not reach the classes directory. */
 class EditorTempFilesTest {
@@ -31,8 +30,15 @@ class EditorTempFilesTest {
                 .build();
         DevSession session = new DevSession(config, new PrintStream(new ByteArrayOutputStream()));
 
-        List<String> names = List.of("app.tcss", ".app.tcss.swp", "app.tcss~", ".#app.tcss", "4913",
-                "app.tcss___jb_tmp___", "app.tcss___jb_old___", ".DS_Store");
+        List<String> names = List.of(
+                "app.tcss",
+                ".app.tcss.swp",
+                "app.tcss~",
+                ".#app.tcss",
+                "4913",
+                "app.tcss___jb_tmp___",
+                "app.tcss___jb_old___",
+                ".DS_Store");
         for (String name : names) {
             Files.writeString(res.resolve(name), "x");
         }
@@ -41,7 +47,9 @@ class EditorTempFilesTest {
                 .toList());
 
         try (Stream<Path> files = Files.list(classes)) {
-            assertEquals(List.of("app.tcss"), files.map(p -> p.getFileName().toString()).toList());
+            assertEquals(
+                    List.of("app.tcss"),
+                    files.map(p -> p.getFileName().toString()).toList());
         }
     }
 }

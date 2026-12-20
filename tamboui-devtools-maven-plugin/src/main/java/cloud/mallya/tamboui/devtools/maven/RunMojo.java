@@ -2,6 +2,14 @@ package cloud.mallya.tamboui.devtools.maven;
 
 import cloud.mallya.tamboui.devtools.launcher.DevConfig;
 import cloud.mallya.tamboui.devtools.launcher.DevSession;
+import java.io.Console;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.Resource;
@@ -14,15 +22,6 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.xml.Xpp3Dom;
-
-import java.io.Console;
-import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
 
 /**
  * Runs the application in dev mode: code changes are compiled as you save and hot-swapped into the
@@ -137,15 +136,17 @@ public class RunMojo extends AbstractMojo {
                 return;
             }
             throw new MojoExecutionException("""
-                    No main class configured. Either add
-                        <configuration><mainClass>com.example.App</mainClass></configuration>
-                    to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
-                    or pass -Dtamboui.mainClass=com.example.App""");
+                No main class configured. Either add
+                    <configuration><mainClass>com.example.App</mainClass></configuration>
+                to tamboui-devtools-maven-plugin, set the exec.mainClass property, \
+                or pass -Dtamboui.mainClass=com.example.App\
+                """);
         }
         warnIfNoTerminal();
 
         Path classes = Path.of(project.getBuild().getOutputDirectory());
-        Path buildDir = Path.of(project.getBuild().getDirectory()).toAbsolutePath().normalize();
+        Path buildDir =
+                Path.of(project.getBuild().getDirectory()).toAbsolutePath().normalize();
 
         List<Path> sources = project.getCompileSourceRoots().stream()
                 .map(Path::of)
@@ -168,8 +169,8 @@ public class RunMojo extends AbstractMojo {
         List<String> jvm = new ArrayList<>(jvmArguments);
         jvm.addAll(split(commandlineJvmArgs));
 
-        CompilerSettings compiler = CompilerSettings.from(
-                project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
+        CompilerSettings compiler =
+                CompilerSettings.from(project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
         List<String> javacArgs = new ArrayList<>(compiler.javacArgs());
         javacArgs.addAll(compilerArgs);
         if (compiler.enablePreview() && !jvm.contains("--enable-preview")) {
