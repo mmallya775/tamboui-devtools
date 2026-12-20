@@ -11,7 +11,7 @@ java {
     toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
-val tambouiDevtools = "io.github.mmallya775:tamboui-devtools:0.1.0-SNAPSHOT"
+val tambouiDevtools = "io.github.mmallya775:tamboui-devtools:0.1.0"
 val tambouiDev by configurations.creating
 
 dependencies {
