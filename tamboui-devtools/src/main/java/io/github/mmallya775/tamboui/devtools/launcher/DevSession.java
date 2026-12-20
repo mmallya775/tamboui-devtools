@@ -10,6 +10,9 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -66,13 +69,37 @@ public final class DevSession {
      * @throws InterruptedException if interrupted
      */
     public int run() throws IOException, InterruptedException {
-        try (SessionLock lock = SessionLock.acquire(config.sessionDir)) {
+        SessionLock lock;
+        try {
+            lock = SessionLock.acquire(config.sessionDir);
+        } catch (FileSystemException e) {
+            throw unusableSessionDir(e);
+        }
+        try (lock) {
+            try {
+                prepareSessionDir();
+            } catch (FileSystemException e) {
+                throw unusableSessionDir(e);
+            }
             return runLocked();
         }
     }
 
+    /**
+     * A file system error's message is often just the file's path ("/p/target/tamboui-dev"), which
+     * doesn't say what went wrong.
+     */
+    private IOException unusableSessionDir(FileSystemException e) {
+        String reason = e instanceof AccessDeniedException
+                ? "permission denied"
+                : e instanceof FileAlreadyExistsException
+                        ? "a file is in the way"
+                        : e.getReason() != null ? e.getReason() : e.getClass().getSimpleName();
+        return new IOException(
+                "Cannot use the session directory " + config.sessionDir + ": " + reason + " (" + e.getFile() + ")", e);
+    }
+
     private int runLocked() throws IOException, InterruptedException {
-        prepareSessionDir();
         Path agentJar = AgentJarLocator.locate(config.sessionDir);
         Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
         Runtime.getRuntime().addShutdownHook(killChild);
