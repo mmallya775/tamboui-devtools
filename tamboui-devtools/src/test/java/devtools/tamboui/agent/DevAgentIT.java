@@ -1,7 +1,7 @@
 package devtools.tamboui.agent;
 
 import devtools.tamboui.internal.SessionLayout;
-import devtools.tamboui.testsupport.AgentJar;
+import devtools.tamboui.launcher.AgentJarLocator;
 import devtools.tamboui.testsupport.Javac;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +62,7 @@ class DevAgentIT {
         Files.writeString(session.resolve(SessionLayout.CONFIG_FILE),
                 SessionLayout.KEY_CLASSES_DIRS + "=" + classes.toString().replace("\\", "\\\\") + "\n");
 
-        Path agent = AgentJar.build(tmp);
+        Path agent = AgentJarLocator.locate(tmp);
         process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-javaagent:" + agent + "=" + session,
                 "-cp", classes.toString(), "app.Main")

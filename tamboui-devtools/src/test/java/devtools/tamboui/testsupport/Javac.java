@@ -20,7 +20,7 @@ public final class Javac {
         Files.createDirectories(out);
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int rc = javac.run(null, null, err, "-d", out.toString(), "-cp", out.toString(), file.toString());
+        int rc = javac.run(null, null, err, "-d", out.toString(), "-cp", out + java.io.File.pathSeparator + Path.of("target/classes").toAbsolutePath(), file.toString());
         if (rc != 0) {
             throw new IllegalStateException("compilation failed: " + err);
         }

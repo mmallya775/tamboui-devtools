@@ -1,0 +1,297 @@
+package devtools.tamboui.launcher;
+
+import devtools.tamboui.internal.DevLog;
+import devtools.tamboui.internal.SessionLayout;
+import devtools.tamboui.watch.DirectoryWatcher;
+import devtools.tamboui.watch.FileChange;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.Semaphore;
+import java.util.stream.Stream;
+
+/**
+ * The dev-mode supervisor.
+ * <p>
+ * Runs the application in a child JVM that inherits this process's terminal (so the TUI gets a
+ * real TTY), with the hot-swap agent attached. Meanwhile it watches the source and resource
+ * directories: changed sources are compiled into the classes directory and changed resources are
+ * copied there, where the agent picks them up. When the app exits the supervisor decides:
+ * <ul>
+ *     <li>the agent asked for a restart: launch it again right away;</li>
+ *     <li>exit code 0: the user quit, the session ends;</li>
+ *     <li>anything else (crash): wait for the next successful change, then launch again.</li>
+ * </ul>
+ * While the app runs, nothing is printed to the terminal; everything goes to the session log.
+ */
+public final class DevSession {
+
+    private final DevConfig config;
+    private final PrintStream console;
+    private final DevLog log;
+    private final Semaphore relaunch = new Semaphore(0);
+    private volatile boolean appRunning;
+    private volatile Process process;
+    private SourceCompiler compiler;
+
+    /**
+     * @param config  session configuration
+     * @param console where to print when the app is not running (normally System.err)
+     */
+    public DevSession(DevConfig config, PrintStream console) {
+        this.config = config;
+        this.console = console;
+        this.log = new DevLog(config.sessionDir.resolve(SessionLayout.LOG_FILE), "dev", console, () -> !appRunning);
+    }
+
+    /**
+     * Runs the session until the app quits normally (or this thread is interrupted).
+     *
+     * @return the exit code of the last app run
+     * @throws IOException          if the session cannot be set up
+     * @throws InterruptedException if interrupted
+     */
+    public int run() throws IOException, InterruptedException {
+        prepareSessionDir();
+        compiler = new SourceCompiler(config);
+        Path agentJar = AgentJarLocator.locate(config.sessionDir);
+        Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
+        Runtime.getRuntime().addShutdownHook(killChild);
+
+        List<Path> watched = new ArrayList<>(config.sourceDirs);
+        watched.addAll(config.resourceDirs);
+        log.info("dev session started: main=" + config.mainClass + ", watching " + watched);
+        log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
+
+        try (DirectoryWatcher watcher = new DirectoryWatcher("tamboui-dev-sources", watched,
+                Duration.ofMillis(150), this::onSourcesChanged).start()) {
+            int exitCode;
+            while (true) {
+                Files.deleteIfExists(restartMarker());
+                exitCode = launch(agentJar);
+                if (Files.exists(restartMarker())) {
+                    String reason = Files.readString(restartMarker()).strip();
+                    log.info("restarting app (" + reason + ")");
+                    continue;
+                }
+                if (exitCode == 0) {
+                    log.info("app exited, dev session finished");
+                    break;
+                }
+                log.info("app exited with code " + exitCode
+                        + ". Save a change to restart it, or press Ctrl+C to stop the dev session.");
+                relaunch.drainPermits();
+                relaunch.acquire();
+            }
+            return exitCode;
+        } finally {
+            Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.STATE_FILE));
+            try {
+                Runtime.getRuntime().removeShutdownHook(killChild);
+            } catch (IllegalStateException ignored) {
+                // already shutting down
+            }
+        }
+    }
+
+    private int launch(Path agentJar) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>();
+        command.add(config.javaExecutable.toString());
+        command.add("@" + writeArgFile(agentJar));
+        command.add(config.mainClass);
+        command.addAll(config.appArgs);
+
+        ProcessBuilder builder = new ProcessBuilder(command)
+                .directory(config.workingDir.toFile())
+                .inheritIO();
+        builder.environment().putAll(config.environment);
+        appRunning = true;
+        try {
+            process = builder.start();
+            log.info("app started (pid " + process.pid() + ")");
+            return process.waitFor();
+        } finally {
+            appRunning = false;
+            process = null;
+        }
+    }
+
+    /**
+     * JVM options go into an argument file so long classpaths work on every OS.
+     */
+    private Path writeArgFile(Path agentJar) throws IOException {
+        List<String> args = new ArrayList<>();
+        if (config.fastStartup) {
+            args.add("-XX:TieredStopAtLevel=1");
+            args.add("-Xshare:auto");
+        }
+        args.add("-javaagent:" + agentJar + "=" + config.sessionDir);
+        args.add("-D" + SessionLayout.SESSION_PROPERTY + "=" + config.sessionDir);
+        args.addAll(config.jvmArgs);
+        args.add("-classpath");
+        args.add(String.join(File.pathSeparator, config.runtimeClasspath.stream().map(Path::toString).toList()));
+
+        StringBuilder out = new StringBuilder();
+        for (String arg : args) {
+            out.append('"').append(arg.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
+                    .append(System.lineSeparator());
+        }
+        Path file = config.sessionDir.resolve("jvm.args");
+        Files.writeString(file, out);
+        return file;
+    }
+
+    private void prepareSessionDir() throws IOException {
+        Files.createDirectories(config.sessionDir);
+        for (String stale : List.of(SessionLayout.STATE_FILE, SessionLayout.RESTART_MARKER,
+                SessionLayout.STATUS_FILE, SessionLayout.LOG_FILE)) {
+            Files.deleteIfExists(config.sessionDir.resolve(stale));
+        }
+        Properties p = new Properties();
+        p.setProperty(SessionLayout.KEY_CLASSES_DIRS, config.classesDir.toString());
+        p.setProperty(SessionLayout.KEY_HOTSWAP, Boolean.toString(config.hotswap));
+        p.setProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, Boolean.toString(config.restartOnResourceChange));
+        p.setProperty(SessionLayout.KEY_OVERLAY, Boolean.toString(config.overlay));
+        try (var out = Files.newOutputStream(config.sessionDir.resolve(SessionLayout.CONFIG_FILE))) {
+            p.store(out, "TamboUI dev session");
+        }
+    }
+
+    // ------------------------------------------------------------------ change handling
+
+    void onSourcesChanged(List<FileChange> changes) {
+        List<Path> toCompile = new ArrayList<>();
+        boolean anyChange = false;
+        for (FileChange change : changes) {
+            if (config.sourceDirs.contains(change.root())) {
+                if (!change.hasExtension(".java")) {
+                    continue;
+                }
+                if (change.kind() == FileChange.Kind.REMOVED) {
+                    deleteClassesOf(change);
+                    anyChange = true;
+                } else {
+                    toCompile.add(change.path());
+                }
+            } else {
+                syncResource(change);
+                anyChange = true;
+            }
+        }
+        if (!toCompile.isEmpty()) {
+            if (!compile(toCompile)) {
+                return;
+            }
+            anyChange = true;
+        }
+        if (anyChange && !appRunning) {
+            relaunch.release();
+        }
+    }
+
+    boolean compile(List<Path> sources) {
+        long start = System.nanoTime();
+        try {
+            SourceCompiler.Result result = compiler.compile(sources);
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            if (result.success()) {
+                writeStatus("OK", null, "");
+                log.info("compiled " + names(sources) + " in " + millis + " ms");
+                if (!result.report().isBlank()) {
+                    log.info(result.report());
+                }
+                return true;
+            }
+            writeStatus("ERROR", result.firstError(), result.report());
+            log.info("compilation failed (" + result.firstError() + "):" + System.lineSeparator() + result.report());
+            return false;
+        } catch (IOException | RuntimeException e) {
+            writeStatus("ERROR", e.toString(), "");
+            log.info("compiler crashed: " + e);
+            return false;
+        }
+    }
+
+    private void syncResource(FileChange change) {
+        Path target = config.classesDir.resolve(change.relative());
+        try {
+            if (change.kind() == FileChange.Kind.REMOVED) {
+                Files.deleteIfExists(target);
+            } else {
+                Files.createDirectories(target.getParent());
+                Files.copy(change.path(), target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            log.info("resource " + change.kind().name().toLowerCase() + ": " + change.unixPath());
+        } catch (IOException e) {
+            log.info("could not sync resource " + change.unixPath() + ": " + e);
+        }
+    }
+
+    /** Deletes Foo.class and Foo$*.class when Foo.java goes away. */
+    private void deleteClassesOf(FileChange change) {
+        String file = change.relative().getFileName().toString();
+        String simpleName = file.substring(0, file.length() - ".java".length());
+        Path parent = change.relative().getParent();
+        Path packageDir = parent == null ? config.classesDir : config.classesDir.resolve(parent);
+        if (!Files.isDirectory(packageDir)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(packageDir)) {
+            for (Path p : files.toList()) {
+                String name = p.getFileName().toString();
+                if (name.equals(simpleName + ".class") || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
+                    Files.deleteIfExists(p);
+                }
+            }
+            log.info("source removed: " + change.unixPath());
+        } catch (IOException e) {
+            log.info("could not remove classes of " + change.unixPath() + ": " + e);
+        }
+    }
+
+    private void writeStatus(String state, String summary, String report) {
+        String text = state + System.lineSeparator()
+                + (summary == null ? "" : summary.replace('\n', ' ')) + System.lineSeparator()
+                + report;
+        try {
+            Files.writeString(config.sessionDir.resolve(SessionLayout.STATUS_FILE), text);
+        } catch (IOException e) {
+            log.info("could not write status: " + e);
+        }
+    }
+
+    private Path restartMarker() {
+        return config.sessionDir.resolve(SessionLayout.RESTART_MARKER);
+    }
+
+    private void destroyChild() {
+        Process p = process;
+        if (p != null && p.isAlive()) {
+            p.destroy(); // SIGTERM: lets TamboUI's shutdown hook restore the terminal
+            try {
+                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    p.destroyForcibly();
+                }
+            } catch (InterruptedException e) {
+                p.destroyForcibly();
+            }
+        }
+    }
+
+    private static String names(List<Path> sources) {
+        return sources.stream()
+                .map(p -> p.getFileName().toString())
+                .sorted(Comparator.naturalOrder())
+                .toList()
+                .toString();
+    }
+}
