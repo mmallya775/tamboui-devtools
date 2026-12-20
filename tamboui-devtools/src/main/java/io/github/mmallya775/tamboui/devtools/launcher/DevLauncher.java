@@ -73,6 +73,7 @@ public final class DevLauncher {
                 case "--session" -> b.sessionDir(Path.of(value(args, ++i, a)));
                 case "--workdir" -> b.workingDir(Path.of(value(args, ++i, a)));
                 case "--java" -> b.javaExecutable(Path.of(value(args, ++i, a)));
+                case "--module" -> module(b, value(args, ++i, a));
                 case "--no-hotswap" -> b.hotswap(false);
                 case "--no-overlay" -> b.overlay(false);
                 case "--no-restore-state" -> b.restoreState(false);
@@ -96,6 +97,28 @@ public final class DevLauncher {
         return b.sourceDirs(sourceDirs).resourceDirs(resourceDirs).build();
     }
 
+    /** {@code classes=DIR,sources=DIRS[,resources=DIRS]}, DIRS joined with the path separator. */
+    private static void module(DevConfig.Builder b, String spec) {
+        Path classes = null;
+        List<Path> sources = List.of();
+        List<Path> resources = List.of();
+        for (String part : spec.split(",")) {
+            int eq = part.indexOf('=');
+            String key = eq < 0 ? part : part.substring(0, eq);
+            String value = eq < 0 ? "" : part.substring(eq + 1);
+            switch (key) {
+                case "classes" -> classes = Path.of(value);
+                case "sources" -> sources = paths(value);
+                case "resources" -> resources = paths(value);
+                default -> throw new IllegalArgumentException("--module: unknown key '" + key + "' in " + spec);
+            }
+        }
+        if (classes == null || sources.isEmpty()) {
+            throw new IllegalArgumentException("--module needs classes=<dir>,sources=<dirs>: " + spec);
+        }
+        b.module(sources, resources, classes);
+    }
+
     private static String value(String[] args, int i, String option) {
         if (i >= args.length) {
             throw new IllegalArgumentException(option + " needs a value");
@@ -117,6 +140,9 @@ public final class DevLauncher {
               --compile-classpath <cp>  classpath for compiling changes (defaults to --classpath)
               --sources <dirs>          source roots to watch (default src/main/java)
               --resources <dirs>        resource roots to watch (default src/main/resources)
+              --module classes=<dir>,sources=<dirs>[,resources=<dirs>]
+                                        another module whose sources are compiled on save
+                                        (repeatable; its classes dir belongs on --classpath)
               --release <n>             javac --release
               --encoding <enc>          source encoding (default UTF-8)
               --jvm-arg <arg>           extra JVM option for the app (repeatable)

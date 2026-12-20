@@ -69,4 +69,77 @@ class DirectoryWatcherTest {
             assertEquals(FileChange.Kind.MODIFIED, batch.getFirst().kind());
         }
     }
+
+    @Test
+    void recreatedDirectoryIsWatchedAgain() throws Exception {
+        Files.createDirectories(dir.resolve("pkg"));
+        LinkedBlockingQueue<List<FileChange>> batches = new LinkedBlockingQueue<>();
+        try (DirectoryWatcher watcher =
+                new DirectoryWatcher("test-watch", List.of(dir), Duration.ofMillis(50), batches::add).start()) {
+            Files.delete(dir.resolve("pkg"));
+            Thread.sleep(300);
+            Files.createDirectories(dir.resolve("pkg"));
+            Thread.sleep(300);
+            batches.clear();
+
+            long start = System.nanoTime();
+            Files.writeString(dir.resolve("pkg/A.java"), "class A {}");
+            List<FileChange> batch = batches.poll(5, TimeUnit.SECONDS);
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            assertNotNull(batch, "no change reported");
+            // inotify reports it within the debounce; only the 2 s fallback scan would be slower
+            assertTrue(millis < 1_000, "took " + millis + " ms: the new directory is not watched");
+        }
+    }
+
+    @Test
+    void unreadableSubdirectoryDoesNotLookLikeDeletedFiles() throws Exception {
+        for (String name : List.of("a", "b", "c", "d")) {
+            Files.createDirectories(dir.resolve(name));
+            Files.writeString(dir.resolve(name + "/F.java"), name);
+        }
+        DirectorySnapshot before = DirectorySnapshot.take(List.of(dir));
+        Path locked = dir.resolve("b");
+        Files.setPosixFilePermissions(locked, Set.of());
+        try {
+            List<FileChange> changes = before.changesTo(before.rescan(List.of(dir)));
+            assertEquals(List.of(), changes);
+        } finally {
+            Files.setPosixFilePermissions(locked, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
+    void symlinkedRootIsScanned() throws Exception {
+        Path real = Files.createDirectories(dir.resolve("real/p"));
+        Files.writeString(real.resolve("A.java"), "class A {}");
+        Path link = Files.createSymbolicLink(dir.resolve("link"), dir.resolve("real"));
+        DirectorySnapshot empty = DirectorySnapshot.empty();
+        List<FileChange> changes = empty.changesTo(DirectorySnapshot.take(List.of(link)));
+        assertEquals(1, changes.size(), changes.toString());
+        assertEquals("p/A.java", changes.getFirst().unixPath());
+    }
+
+    @Test
+    void failingListenerDoesNotWriteToTheTerminal() throws Exception {
+        java.io.PrintStream originalErr = System.err;
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        LinkedBlockingQueue<RuntimeException> failures = new LinkedBlockingQueue<>();
+        System.setErr(new java.io.PrintStream(err, true));
+        try (DirectoryWatcher watcher = new DirectoryWatcher(
+                        "test-watch",
+                        List.of(dir),
+                        Duration.ofMillis(50),
+                        changes -> {
+                            throw new IllegalStateException("boom");
+                        },
+                        failures::add)
+                .start()) {
+            Files.writeString(dir.resolve("a.txt"), "x");
+            assertNotNull(failures.poll(5, TimeUnit.SECONDS), "failure not reported");
+        } finally {
+            System.setErr(originalErr);
+        }
+        assertEquals("", err.toString());
+    }
 }

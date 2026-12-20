@@ -2,16 +2,18 @@ package io.github.mmallya775.tamboui.devtools.watch;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
 /**
@@ -59,12 +61,27 @@ public final class DirectorySnapshot {
             Map<Path, Entry> previous = roots.getOrDefault(root, Map.of());
             Map<Path, Entry> entries = new HashMap<>();
             if (Files.isDirectory(root)) {
-                try (Stream<Path> files = Files.walk(root)) {
-                    files.forEach(file -> {
-                        try {
-                            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
+                scan(root, previous, entries);
+            }
+            result.put(root, entries);
+        }
+        return new DirectorySnapshot(result);
+    }
+
+    /**
+     * Walks one root, following symbolic links (a linked source folder is part of the tree). A
+     * part of the tree that cannot be read right now keeps its previous entries, unless its
+     * files are really gone: an unreadable directory, or one replaced while walking, must not
+     * look like deleted files.
+     */
+    private static void scan(Path root, Map<Path, Entry> previous, Map<Path, Entry> entries) {
+        try {
+            Files.walkFileTree(
+                    root, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                             if (!attrs.isRegularFile() || IgnoredFiles.isIgnored(file)) {
-                                return;
+                                return FileVisitResult.CONTINUE;
                             }
                             Path rel = root.relativize(file);
                             long size = attrs.size();
@@ -72,22 +89,42 @@ public final class DirectorySnapshot {
                             Entry old = previous.get(rel);
                             if (old != null && old.size == size && old.modified == modified) {
                                 entries.put(rel, old);
-                            } else {
-                                entries.put(rel, new Entry(size, modified, crc(file)));
+                                return FileVisitResult.CONTINUE;
                             }
-                        } catch (NoSuchFileException e) {
-                            // deleted while scanning
-                        } catch (IOException e) {
-                            throw new UncheckedIOException(e);
+                            try {
+                                entries.put(rel, new Entry(size, modified, crc(file)));
+                            } catch (NoSuchFileException e) {
+                                // deleted while scanning
+                            } catch (IOException e) {
+                                keepPrevious(root.relativize(file));
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult visitFileFailed(Path file, IOException e) {
+                            if (!(e instanceof NoSuchFileException)) {
+                                keepPrevious(root.relativize(file));
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        private void keepPrevious(Path unreadable) {
+                            previous.forEach((rel, entry) -> {
+                                if (rel.startsWith(unreadable) && !Files.notExists(root.resolve(rel))) {
+                                    entries.putIfAbsent(rel, entry);
+                                }
+                            });
                         }
                     });
-                } catch (IOException | UncheckedIOException e) {
-                    // Directory changed under our feet: keep what we have, the next scan fixes it.
+        } catch (IOException | RuntimeException e) {
+            // The root itself vanished or failed: keep what we have, the next scan fixes it.
+            previous.forEach((rel, entry) -> {
+                if (!Files.notExists(root.resolve(rel))) {
+                    entries.putIfAbsent(rel, entry);
                 }
-            }
-            result.put(root, entries);
+            });
         }
-        return new DirectorySnapshot(result);
     }
 
     /**

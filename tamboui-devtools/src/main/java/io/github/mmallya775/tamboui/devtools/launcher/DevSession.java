@@ -14,12 +14,9 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
-import java.util.Set;
 import java.util.concurrent.Semaphore;
-import java.util.stream.Stream;
 
 /**
  * The dev-mode supervisor.
@@ -43,7 +40,9 @@ public final class DevSession {
     private final Semaphore relaunch = new Semaphore(0);
     private volatile boolean appRunning;
     private volatile Process process;
+    private final SourceCompiler compiler;
     private final IncrementalBuild build;
+    private boolean processorHintGiven;
 
     /**
      * @param config  session configuration
@@ -53,7 +52,8 @@ public final class DevSession {
         this.config = config;
         this.console = console;
         this.log = new DevLog(config.sessionDir.resolve(SessionLayout.LOG_FILE), "dev", console, () -> !appRunning);
-        this.build = new IncrementalBuild(config, new SourceCompiler(config));
+        this.compiler = new SourceCompiler(config);
+        this.build = new IncrementalBuild(config, compiler);
     }
 
     /**
@@ -75,13 +75,20 @@ public final class DevSession {
         Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
         Runtime.getRuntime().addShutdownHook(killChild);
 
-        List<Path> watched = new ArrayList<>(config.sourceDirs);
-        watched.addAll(config.resourceDirs);
+        List<Path> watched = new ArrayList<>();
+        for (DevConfig.Module module : config.modules) {
+            watched.addAll(module.sourceDirs());
+            watched.addAll(module.resourceDirs());
+        }
         log.info("dev session started: main=" + config.mainClass + ", watching " + watched);
         log.info("log file: " + config.sessionDir.resolve(SessionLayout.LOG_FILE));
 
         try (DirectoryWatcher watcher = new DirectoryWatcher(
-                        "tamboui-dev-sources", watched, Duration.ofMillis(50), this::onSourcesChanged)
+                        "tamboui-dev-sources",
+                        watched,
+                        Duration.ofMillis(50),
+                        this::onSourcesChanged,
+                        e -> log.info("handling a change failed: " + e))
                 .start()) {
             build.warmUp();
             int exitCode;
@@ -216,18 +223,19 @@ public final class DevSession {
 
     void onSourcesChanged(List<FileChange> changes) {
         List<Path> saved = new ArrayList<>();
-        Set<String> removed = new LinkedHashSet<>();
+        List<Path> removed = new ArrayList<>();
         boolean anyChange = false;
         for (FileChange change : changes) {
             if (IgnoredFiles.isIgnored(change.relative())) {
                 continue;
             }
-            if (config.sourceDirs.contains(change.root())) {
+            if (config.allSourceDirs().contains(change.root())) {
                 if (!change.hasExtension(".java")) {
                     continue;
                 }
                 if (change.kind() == FileChange.Kind.REMOVED) {
-                    removed.addAll(deleteClassesOf(change));
+                    log.info("source removed: " + change.unixPath());
+                    removed.add(change.path());
                 } else {
                     saved.add(change.path());
                 }
@@ -251,7 +259,7 @@ public final class DevSession {
         }
     }
 
-    boolean compile(List<Path> saved, Set<String> removed) {
+    boolean compile(List<Path> saved, List<Path> removed) {
         long start = System.nanoTime();
         try {
             IncrementalBuild.Outcome outcome = build.build(saved, removed);
@@ -269,6 +277,7 @@ public final class DevSession {
             }
             writeStatus("ERROR", result.firstError(), result.report());
             log.info("compilation failed (" + result.firstError() + "):" + System.lineSeparator() + result.report());
+            hintAtProcessors();
             return false;
         } catch (IOException | RuntimeException e) {
             writeStatus("ERROR", e.toString(), "");
@@ -277,8 +286,26 @@ public final class DevSession {
         }
     }
 
+    private void hintAtProcessors() {
+        if (processorHintGiven) {
+            return;
+        }
+        List<String> processors = compiler.processorsNotRun();
+        if (!processors.isEmpty()) {
+            processorHintGiven = true;
+            log.info("note: annotation processors on the classpath are not run in dev mode " + processors
+                    + ". If the error is in code they generate, add -proc:full to the DevTools plugin's"
+                    + " compilerArgs (see the guide).");
+        }
+    }
+
     private void syncResource(FileChange change) {
-        Path target = config.classesDir.resolve(change.relative());
+        Path classesDir = config.modules.stream()
+                .filter(m -> m.resourceDirs().contains(change.root()))
+                .map(DevConfig.Module::classesDir)
+                .findFirst()
+                .orElse(config.classesDir);
+        Path target = classesDir.resolve(change.relative());
         try {
             if (change.kind() == FileChange.Kind.REMOVED) {
                 Files.deleteIfExists(target);
@@ -290,37 +317,6 @@ public final class DevSession {
         } catch (IOException e) {
             log.info("could not sync resource " + change.unixPath() + ": " + e);
         }
-    }
-
-    /**
-     * Deletes Foo.class and Foo$*.class when Foo.java goes away.
-     *
-     * @return internal names of the deleted classes
-     */
-    private Set<String> deleteClassesOf(FileChange change) {
-        Set<String> deleted = new LinkedHashSet<>();
-        String file = change.relative().getFileName().toString();
-        String simpleName = file.substring(0, file.length() - ".java".length());
-        Path parent = change.relative().getParent();
-        Path packageDir = parent == null ? config.classesDir : config.classesDir.resolve(parent);
-        if (!Files.isDirectory(packageDir)) {
-            return deleted;
-        }
-        String prefix = parent == null ? "" : parent.toString().replace('\\', '/') + "/";
-        try (Stream<Path> files = Files.list(packageDir)) {
-            for (Path p : files.toList()) {
-                String name = p.getFileName().toString();
-                if (name.equals(simpleName + ".class")
-                        || (name.startsWith(simpleName + "$") && name.endsWith(".class"))) {
-                    Files.deleteIfExists(p);
-                    deleted.add(prefix + name.substring(0, name.length() - ".class".length()));
-                }
-            }
-            log.info("source removed: " + change.unixPath());
-        } catch (IOException e) {
-            log.info("could not remove classes of " + change.unixPath() + ": " + e);
-        }
-        return deleted;
     }
 
     private void writeStatus(String state, String summary, String report) {

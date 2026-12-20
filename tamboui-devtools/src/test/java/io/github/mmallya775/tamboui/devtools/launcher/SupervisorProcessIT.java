@@ -1,0 +1,156 @@
+package io.github.mmallya775.tamboui.devtools.launcher;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
+import io.github.mmallya775.tamboui.devtools.testsupport.Javac;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The supervisor as a real process (the CLI), stopped and confronted with misbehaving apps. */
+class SupervisorProcessIT {
+
+    @TempDir
+    Path project;
+
+    private Process supervisor;
+
+    @AfterEach
+    void cleanUp() throws Exception {
+        Files.writeString(project.resolve("stop"), "");
+        if (supervisor != null) {
+            supervisor.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+        }
+        readPid().flatMap(ProcessHandle::of).ifPresent(ProcessHandle::destroyForcibly);
+    }
+
+    @Test
+    void stoppingTheSupervisorStopsTheApp() throws Exception {
+        start(app(""));
+        ProcessHandle app = awaitApp();
+
+        supervisor.destroy(); // SIGTERM, as from `kill` or an IDE's stop button
+        assertTrue(supervisor.waitFor(10, TimeUnit.SECONDS), "supervisor did not exit");
+        assertTrue(app.onExit().toCompletableFuture().isDone() || awaitExit(app, 5), "app left running");
+    }
+
+    @Test
+    void appEndsWhenTheSupervisorIsKilled() throws Exception {
+        start(app(""));
+        ProcessHandle app = awaitApp();
+
+        // SIGKILL (kill -9, an IDE's force stop): no shutdown hook runs in the supervisor. The app
+        // must not live on in the background, holding the terminal in raw mode.
+        supervisor.destroyForcibly();
+        assertTrue(supervisor.waitFor(10, TimeUnit.SECONDS), "supervisor did not exit");
+        assertTrue(awaitExit(app, 5), "app left running");
+    }
+
+    @Test
+    void appThatHangsInShutdownIsKilled() throws Exception {
+        start(app("Runtime.getRuntime().addShutdownHook(new Thread(() -> {"
+                + " try { Thread.sleep(60_000); } catch (InterruptedException e) { } }));"));
+        ProcessHandle app = awaitApp();
+
+        supervisor.destroy();
+        assertTrue(supervisor.waitFor(15, TimeUnit.SECONDS), "supervisor did not exit");
+        assertTrue(awaitExit(app, 5), "app left running");
+    }
+
+    @Test
+    void appCrashingAtStartIsNotRelaunchedInALoop() throws Exception {
+        start("""
+            package app;
+            import java.nio.file.*;
+            public class Main {
+                public static void main(String[] args) throws Exception {
+                    Files.writeString(Path.of("starts"), "x", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                    System.exit(3);
+                }
+            }
+            """);
+        Thread.sleep(2_000);
+        assertEquals(1, Files.readString(project.resolve("starts")).length(), "relaunched without a change");
+        assertTrue(supervisor.isAlive(), "the session must wait for a fix");
+        String log = Files.readString(project.resolve("target/tamboui-dev").resolve(SessionLayout.LOG_FILE));
+        assertTrue(log.contains("exited with code 3"), log);
+    }
+
+    private static String app(String setup) {
+        return """
+            package app;
+            import java.nio.file.*;
+            public class Main {
+                public static void main(String[] args) throws Exception {
+                    %s
+                    Files.writeString(Path.of("app.pid"), Long.toString(ProcessHandle.current().pid()));
+                    while (!Files.exists(Path.of("stop"))) {
+                        Thread.sleep(50);
+                    }
+                }
+            }
+            """.formatted(setup);
+    }
+
+    private void start(String mainSource) throws Exception {
+        Path src = project.resolve("src/main/java");
+        Path classes = project.resolve("target/classes");
+        Javac.compile(src, classes, "app.Main", mainSource);
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        supervisor = new ProcessBuilder(
+                        java.toString(),
+                        "-cp",
+                        Path.of("target/classes").toAbsolutePath().toString(),
+                        DevLauncher.class.getName(),
+                        "--main",
+                        "app.Main",
+                        "--classes",
+                        classes.toString(),
+                        "--sources",
+                        src.toString(),
+                        "--workdir",
+                        project.toString())
+                .directory(project.toFile())
+                .redirectErrorStream(true)
+                .redirectOutput(project.resolve("supervisor.out").toFile())
+                .start();
+    }
+
+    private ProcessHandle awaitApp() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            Optional<ProcessHandle> app = readPid().flatMap(ProcessHandle::of);
+            if (app.isPresent()) {
+                return app.get();
+            }
+            Thread.sleep(50);
+        }
+        fail("app did not start: " + Files.readString(project.resolve("supervisor.out")));
+        return null;
+    }
+
+    private Optional<Long> readPid() {
+        try {
+            String text = Files.readString(project.resolve("app.pid")).strip();
+            return text.isEmpty() ? Optional.empty() : Optional.of(Long.parseLong(text));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean awaitExit(ProcessHandle process, int seconds) throws Exception {
+        try {
+            process.onExit().get(seconds, TimeUnit.SECONDS);
+            return true;
+        } catch (java.util.concurrent.TimeoutException e) {
+            return !process.isAlive();
+        }
+    }
+}

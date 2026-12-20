@@ -212,6 +212,7 @@ public class RunMojo extends AbstractMojo {
         if (javaExecutable != null) {
             config.javaExecutable(javaExecutable.toPath());
         }
+        addReactorModules(config);
 
         getLog().info("Starting " + main + " in dev mode. Edit and save sources; changes apply live.");
         getLog().info("Session log: " + sessionDirectory.toPath().resolve("dev.log"));
@@ -227,6 +228,55 @@ public class RunMojo extends AbstractMojo {
         } catch (Exception e) {
             throw new MojoExecutionException("Dev session failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Other modules of this build whose classes directory the app runs from (with {@code -am}):
+     * their sources are compiled on save too.
+     */
+    private void addReactorModules(DevConfig.Builder config) throws MojoExecutionException {
+        List<Path> runtime;
+        try {
+            runtime = paths(project.getRuntimeClasspathElements()).stream()
+                    .map(p -> p.toAbsolutePath().normalize())
+                    .toList();
+        } catch (Exception e) {
+            throw new MojoExecutionException("Cannot resolve the project classpath", e);
+        }
+        for (MavenProject other : session.getProjects()) {
+            if (other.getId().equals(project.getId()) || "pom".equals(other.getPackaging())) {
+                continue;
+            }
+            Path classes = Path.of(other.getBuild().getOutputDirectory())
+                    .toAbsolutePath()
+                    .normalize();
+            if (!runtime.contains(classes)) {
+                continue;
+            }
+            List<Path> sources = sourceRoots(other);
+            if (!sources.isEmpty()) {
+                config.module(sources, resourceRoots(other), classes);
+                getLog().info("Also compiling sources of " + other.getArtifactId() + " on save");
+            }
+        }
+    }
+
+    private static List<Path> sourceRoots(MavenProject p) {
+        Path buildDir = Path.of(p.getBuild().getDirectory()).toAbsolutePath().normalize();
+        return p.getCompileSourceRoots().stream()
+                .map(Path::of)
+                .map(path -> path.toAbsolutePath().normalize())
+                .filter(path -> !path.startsWith(buildDir)) // generated sources are not edited by hand
+                .filter(Files::isDirectory)
+                .toList();
+    }
+
+    private static List<Path> resourceRoots(MavenProject p) {
+        return p.getResources().stream()
+                .map(Resource::getDirectory)
+                .map(Path::of)
+                .filter(Files::isDirectory)
+                .toList();
     }
 
     private boolean isLastProject() {
