@@ -616,4 +616,85 @@ class StateMergerTest {
         restore(base, last, fresh);
         assertNull(fresh.value);
     }
+
+    static class Screen {
+        final dev.tamboui.widgets.list.ListState list = new dev.tamboui.widgets.list.ListState();
+        final dev.tamboui.widgets.table.TableState table = new dev.tamboui.widgets.table.TableState();
+        final dev.tamboui.widgets.scrollbar.ScrollbarState scrollbar =
+                new dev.tamboui.widgets.scrollbar.ScrollbarState(50);
+        final dev.tamboui.widgets.input.TextInputState input = new dev.tamboui.widgets.input.TextInputState("hi");
+        final dev.tamboui.widgets.tabs.TabsState tabs = new dev.tamboui.widgets.tabs.TabsState();
+    }
+
+    @Test
+    void tambouiWidgetStatesAreRestored() {
+        Screen old = new Screen();
+        StateSnapshot base = snap(old);
+        old.list.select(3);
+        old.table.select(2);
+        old.scrollbar.position(7);
+        old.input.insert('!');
+        old.input.moveCursorLeft();
+        old.tabs.select(1);
+        StateSnapshot last = snap(old);
+
+        Screen fresh = new Screen();
+        restore(base, last, fresh);
+        assertEquals(3, fresh.list.selected());
+        assertEquals(2, fresh.table.selected());
+        assertEquals(7, fresh.scrollbar.position());
+        assertEquals("hi!", fresh.input.text());
+        assertEquals(2, fresh.input.cursorPosition());
+        assertEquals(1, fresh.tabs.selected());
+    }
+
+    static class Session {
+        long startedAt = System.nanoTime();
+        int count;
+    }
+
+    @Test
+    void valuesThatDifferPerRunKeepTheNewRunsValue() {
+        Session old = new Session();
+        StateSnapshot base = snap(old);
+        old.count = 5;
+        old.count = 0; // changed back to the initial value at runtime
+        StateSnapshot last = snap(old);
+
+        Session fresh = new Session();
+        fresh.startedAt = old.startedAt + 1;
+        long started = fresh.startedAt;
+        fresh.count = 0;
+        restore(base, last, fresh);
+        assertEquals(started, fresh.startedAt, "computed differently by this run: not overwritten");
+        assertEquals(0, fresh.count);
+    }
+
+    record Range(int low, int high) {
+        Range {
+            if (low > high) {
+                throw new IllegalArgumentException();
+            }
+        }
+    }
+
+    static class Bounds {
+        Range range = new Range(0, 10);
+        int count;
+    }
+
+    @Test
+    void aRecordWhoseConstructorRejectsTheMergedValuesKeepsItsNewValue() {
+        Bounds old = new Bounds();
+        StateSnapshot base = snap(old);
+        old.range = new Range(5, 10); // the user moved the low end
+        old.count = 1;
+        StateSnapshot last = snap(old);
+
+        Bounds fresh = new Bounds();
+        fresh.range = new Range(0, 3); // the code now creates a smaller range: 5..3 is invalid
+        restore(base, last, fresh);
+        assertEquals(new Range(0, 3), fresh.range);
+        assertEquals(1, fresh.count);
+    }
 }
