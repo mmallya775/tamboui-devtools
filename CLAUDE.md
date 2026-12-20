@@ -1,0 +1,137 @@
+# CLAUDE.md
+
+Guidance for anyone changing this repository, whether a person or an AI coding assistant. For
+using DevTools, see [README.md](README.md) and [docs/guide.md](docs/guide.md).
+
+## What this is
+
+Hot reload for TamboUI terminal apps. A **supervisor** (inside the Maven plugin, or the
+`DevLauncher` CLI) owns the dev session. It compiles saved sources and runs the app in a child
+JVM that inherits the terminal. A **Java agent** in that app JVM hot-swaps changed classes, or
+asks for a restart when it can't. The two processes only talk through files in the session
+directory (`target/tamboui-dev`).
+
+## Build and test
+
+```bash
+mvn install                         # build, run all tests, install to ~/.m2 (under 10 s)
+mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
+python3 tools/tty_smoke_test.py     # real-terminal end-to-end check (needs: pip install pyte, mvn install)
+```
+
+- JDK 25 is required: the agent uses `java.lang.classfile`.
+- `*IT.java` tests start real JVMs with the agent attached. Surefire runs them together with the
+  unit tests (see the parent pom).
+- `examples/` is **not** a reactor module. It uses the *installed* plugin, so run `mvn install`
+  before trying a change there.
+- Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
+  with `tools/tty_smoke_test.py` or by hand in a terminal. Run it after changes to the agent,
+  the overlay, or the supervisor's process handling.
+
+## Layout
+
+```
+tamboui-devtools/                     runtime jar: agent + supervisor + DevState, no runtime deps
+  cloud/mallya/tamboui/devtools/
+    DevState.java                     public API: state kept across restarts
+    internal/SessionLayout.java       file names/keys shared by supervisor and agent (the "protocol")
+    internal/DevLog.java              session log (file, plus console only while the app isn't running)
+    watch/                            DirectoryWatcher, DirectorySnapshot (CRC diff), IgnoredFiles
+    agent/                            runs INSIDE the app JVM
+      DevAgent.java                   premain; class changes → swap / restart decision
+      HotSwapper.java                 Instrumentation.redefineClasses
+      TuiRunnerTransformer.java       injects RunnerRegistry.register(this) into TuiRunner.<init>
+      RunnerRegistry.java             weak refs to live TuiRunners (public: called from instrumented code)
+      TamboUiBridge.java              repaint / quit / leave error screen (links against TamboUI)
+      StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
+    launcher/                         the supervisor
+      DevSession.java                 session loop: launch, watch, compile, relaunch
+      IncrementalBuild.java           staging, API-change detection, dependents, pending failures
+      ClassApi.java                   class fingerprint / references (class-file API)
+      SourceCompiler.java             javax.tools wrapper
+      SessionLock.java                one session per session directory
+      DevConfig.java, DevLauncher.java, AgentJarLocator.java
+tamboui-devtools-maven-plugin/        RunMojo (goal tamboui-dev:run), CompilerSettings
+examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
+tools/tty_smoke_test.py               pseudo-terminal end-to-end test
+docs/guide.md                         user guide
+```
+
+## How a change flows
+
+1. The supervisor's `DirectoryWatcher` notices a saved file and calls
+   `DevSession.onSourcesChanged`.
+2. `IncrementalBuild` compiles the file, plus any that failed earlier, into `session/staging`.
+   - If the public API or a constant value of a compiled class changed, the files that depend on
+     it are compiled in the same batch. Dependents are found through constant-pool references,
+     plus a name match in the source text, because inlined constants leave no reference behind.
+   - Only if the whole batch compiles are the classes *moved* into the classes directory.
+3. The supervisor writes `compile.status` (`OK` or `ERROR` + summary) for the badge.
+4. The agent's watcher sees changed `.class` files and calls `HotSwapper`.
+   - **Swapped:** leave TamboUI's error screen, show the badge, dispatch a `ResizeEvent` to every
+     `TuiRunner`. A resize is the one event that always repaints.
+   - **Refused, or a resource changed:** write `restart.requested`, call `TuiRunner.quit()`,
+     `System.exit` after 1.5 s at the latest. Shutdown hooks restore the terminal and save
+     `DevState`.
+5. When the child exits, the supervisor decides:
+   - restart marker present → relaunch;
+   - exit code 0 → end the session;
+   - anything else → wait for the next good change, then relaunch.
+
+## Rules that keep it working
+
+- **Nothing may write to the terminal while the app runs.** The app owns the TTY. The agent logs
+  to `dev.log` only, and the supervisor's `DevLog` prints to the console only while no app is
+  running. Never add `System.out`/`System.err` output to agent code paths.
+- **The agent jar has no dependencies.** It is appended to the app's classpath, so a library
+  inside it could clash with the app's own copy. Use only the JDK. `tamboui-tui` is a `provided`
+  dependency, and only `TamboUiBridge` and `StatusOverlay` may reference TamboUI types. They are
+  loaded lazily, once a `TuiRunner` has registered, so the agent still works in apps that don't
+  use TamboUI's runner.
+- **TamboUI internals are used by name.** These are reflection on the `TuiRunner` fields
+  `inErrorState`, `lastError` and `postRenderProcessors`, and the constructor transform. Every use
+  must fail softly (catch, log, carry on without that feature). After bumping
+  `tamboui.version`, run the tests (`TuiRunnerTransformerTest` checks the transform) and the smoke
+  test.
+- **The session directory is the only channel between the processes.** Add new file names or
+  `session.properties` keys to `SessionLayout`; don't hard-code them.
+- **The classes directory must never be half-updated.** Compiler output goes through staging and
+  is published by atomic moves. Don't write temporary files into watched directories, and add new
+  kinds of editor or tool noise to `IgnoredFiles`.
+- **Hot swap is limited to method bodies on standard HotSpot.** Anything that needs more must go
+  through the restart path, not try to work around the JVM.
+- `DevState` must stay a no-op outside dev mode (no session property → return
+  `initial.get()`), because users keep it in production code.
+
+## Adding a configuration option
+
+An option normally passes through every layer, in this order:
+
+1. `DevConfig`: field plus builder method.
+2. `DevLauncher`: CLI flag and `usage()` text, plus a case in `DevLauncherTest`.
+3. `RunMojo`: `@Parameter` with a `tamboui.*` property, passed into the builder.
+4. If the agent needs it: a key in `SessionLayout`, written in `DevSession.prepareSessionDir`, read
+   in `AgentConfig`.
+5. `docs/guide.md`: the configuration table.
+
+## Conventions
+
+- Java 25 language features are welcome (records, sealed types, pattern matching).
+- Every bug fix starts with a test that fails without the fix. Bugs that need a real terminal get
+  a step in `tools/tty_smoke_test.py`.
+- One logical change per commit. The message says *why*, not only what.
+- User-facing docs: keep the README short; details go in `docs/guide.md`.
+- The groupId is `cloud.mallya` and packages are `cloud.mallya.tamboui.devtools.*`. Keep artifact
+  IDs and the `tamboui-dev` goal prefix stable: users have them in their poms.
+
+## Known limitations (ideas for contributions)
+
+- Sources of other reactor modules aren't recompiled on save. Their classes are swapped when an
+  IDE rebuilds them. This would need `IncrementalBuild` to handle several output directories.
+- Annotation processors and resource filtering aren't applied in dev mode.
+- Gradle has no plugin, only the argument-file task in the example.
+- Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
+  terminal may not be restored if the supervisor is killed.
+- Lambda renumbering: an edit that removes one lambda and adds another with the same signature
+  makes javac renumber them. The swap succeeds, but lambda objects created before it can then run
+  the other lambda's body.
