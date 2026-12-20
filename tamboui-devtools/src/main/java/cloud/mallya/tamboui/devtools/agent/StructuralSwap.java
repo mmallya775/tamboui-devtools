@@ -158,7 +158,11 @@ final class StructuralSwap implements ClassFileTransformer {
             if (a == null || a.sameShape()) {
                 byte[] rewritten = SwapPlanner.rewriteReferences(compiled, index, cf);
                 bytes = rewritten != null ? rewritten : compiled;
+                if (rewritten != null) {
+                    checkLinkable(c);
+                }
             } else {
+                checkLinkable(c);
                 String companionName = a.host() + "$$TambouiDev" + COMPANIONS.incrementAndGet();
                 Built built = SwapPlanner.build(a, index, CompanionAccess.reflective(c), companionName, cf);
                 bytes = built.hostBytes();
@@ -203,6 +207,20 @@ final class StructuralSwap implements ClassFileTransformer {
             }
         };
         return new Batch(definitions, commit, List.of("redefined as compiled, without keeping the class shape"));
+    }
+
+    /** Rewritten code calls {@link HotSwapLinker}, so the class must be able to see and read it. */
+    private static void checkLinkable(Class<?> c) {
+        if (c.getModule().isNamed()) {
+            throw new Refusal(c.getName() + " is in a named module");
+        }
+        try {
+            if (Class.forName(HotSwapLinker.class.getName(), false, c.getClassLoader()) != HotSwapLinker.class) {
+                throw new Refusal(c.getName() + " sees another copy of the agent");
+            }
+        } catch (ClassNotFoundException | LinkageError e) {
+            throw new Refusal(c.getName() + " can't see the agent");
+        }
     }
 
     private static List<HotSwapLinker.Pending> defineCompanion(Class<?> host, Built built) {
