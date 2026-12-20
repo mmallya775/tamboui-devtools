@@ -7,7 +7,6 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.apache.maven.execution.MavenSession;
@@ -51,7 +50,10 @@ public class RunMojo extends AbstractMojo {
     @Parameter
     private List<String> arguments = new ArrayList<>();
 
-    /** Program arguments as one space-separated string, e.g. {@code -Dtamboui.args="--demo x"}. */
+    /**
+     * Program arguments as one string, e.g. {@code -Dtamboui.args="--demo x"}. Quotes group words:
+     * {@code -Dtamboui.args="--title 'Hello world'"}.
+     */
     @Parameter(property = "tamboui.args")
     private String commandlineArgs;
 
@@ -59,7 +61,7 @@ public class RunMojo extends AbstractMojo {
     @Parameter
     private List<String> jvmArguments = new ArrayList<>();
 
-    /** Extra JVM options as one space-separated string. */
+    /** Extra JVM options as one string, split like {@code tamboui.args}. */
     @Parameter(property = "tamboui.jvmArgs")
     private String commandlineJvmArgs;
 
@@ -172,9 +174,13 @@ public class RunMojo extends AbstractMojo {
         }
 
         List<String> args = new ArrayList<>(arguments);
-        args.addAll(split(commandlineArgs));
         List<String> jvm = new ArrayList<>(jvmArguments);
-        jvm.addAll(split(commandlineJvmArgs));
+        try {
+            args.addAll(Arguments.split(commandlineArgs));
+            jvm.addAll(Arguments.split(commandlineJvmArgs));
+        } catch (IllegalArgumentException e) {
+            throw new MojoExecutionException(e.getMessage());
+        }
 
         CompilerSettings compiler =
                 CompilerSettings.from(project.getPlugin(CompilerSettings.COMPILER_PLUGIN), project.getProperties());
@@ -262,12 +268,5 @@ public class RunMojo extends AbstractMojo {
 
     private static List<Path> paths(List<String> elements) {
         return elements.stream().map(Path::of).toList();
-    }
-
-    private static List<String> split(String line) {
-        if (line == null || line.isBlank()) {
-            return List.of();
-        }
-        return Arrays.stream(line.trim().split("\\s+")).toList();
     }
 }
