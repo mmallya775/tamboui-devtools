@@ -12,7 +12,7 @@ second, **without losing its state**.
 <plugin>
     <groupId>io.github.mmallya775</groupId>
     <artifactId>tamboui-devtools-maven-plugin</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <configuration>
         <mainClass>com.example.App</mainClass> <!-- not needed if exec.mainClass is set -->
     </configuration>
@@ -29,9 +29,6 @@ mvn tamboui-dev:run
 **3. Edit and save.** Quit the app as usual to end the session.
 
 Prefer a Run button? See [one-click start from IntelliJ](docs/guide.md#one-click-start-from-intellij).
-
-> Until the plugin is on Maven Central, run `mvn install` in this repository once to put it in
-> your local Maven repository.
 
 ## What happens when you save
 

@@ -20,25 +20,26 @@ The [README](../README.md) covers the basics. This guide has the details.
 
 ## Installation
 
-DevTools isn't on Maven Central yet. Build and install it into your local Maven repository:
+DevTools is on [Maven Central](https://central.sonatype.com/namespace/io.github.mmallya775):
+adding the plugin to your pom (see the README) is all it takes.
+
+To try unreleased changes, build the `develop` branch and use version `0.2.0-SNAPSHOT`:
 
 ```bash
-git clone <this repository>
+git clone https://github.com/mmallya775/tamboui-devtools.git
 cd tamboui-devtools
+git switch develop
 mvn install            # add -DskipTests for a faster build
 ```
 
-Run this again whenever you pull or change DevTools itself.
-
-Then add the plugin to your app (see the README). `DevState` additionally needs the runtime
-artifact. It has no dependencies of its own, and `optional` keeps it out of projects that depend
-on yours:
+`DevState` additionally needs the runtime artifact. It has no dependencies of its own, and
+`optional` keeps it out of projects that depend on yours:
 
 ```xml
 <dependency>
     <groupId>io.github.mmallya775</groupId>
     <artifactId>tamboui-devtools</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <optional>true</optional>
 </dependency>
 ```
@@ -342,7 +343,7 @@ its classes directory on `--classpath`).
 | Symptom | What to do |
 |---|---|
 | "No plugin found for prefix 'tamboui-dev'" | The plugin isn't in the `pom.xml` of the directory you ran Maven in. Add it there, or run from the app module (`-pl app -am`). |
-| "Plugin io.github.mmallya775:tamboui-devtools-maven-plugin… could not be resolved" | Run `mvn install` in the DevTools repository first (see [Installation](#installation)). |
+| "Plugin io.github.mmallya775:tamboui-devtools-maven-plugin… could not be resolved" | Check the version: released versions come from Maven Central (is Maven offline, `-o`?); a `-SNAPSHOT` version needs `mvn install` in the DevTools repository first (see [Installation](#installation)). |
 | Nothing happens when I save | Check `target/tamboui-dev/dev.log`. Make sure the file was actually saved (Ctrl+S). |
 | "No interactive terminal detected", or a blank screen | Start it from a terminal, not an IDE Run configuration. |
 | "Another TamboUI dev session is already running" | Quit the other session, which may be in another terminal tab. |
