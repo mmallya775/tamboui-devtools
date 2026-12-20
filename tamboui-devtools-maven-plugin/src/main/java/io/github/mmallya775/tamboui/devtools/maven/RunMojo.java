@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import javax.inject.Inject;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -19,6 +20,13 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 import org.apache.maven.project.MavenProject;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.collection.CollectRequest;
+import org.eclipse.aether.graph.Dependency;
+import org.eclipse.aether.graph.Exclusion;
+import org.eclipse.aether.resolution.DependencyRequest;
+import org.eclipse.aether.resolution.DependencyResolutionException;
 
 /**
  * Runs the application in dev mode: code changes are compiled as you save and hot-swapped into the
@@ -40,6 +48,8 @@ public class RunMojo extends AbstractMojo {
 
     @Parameter(defaultValue = "${session}", readonly = true, required = true)
     private MavenSession session;
+
+    private final RepositorySystem repositorySystem;
 
     /**
      * Main class of the app. Defaults to the {@code exec.mainClass} property, the {@code mainClass}
@@ -110,13 +120,17 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.release")
     private String release;
 
-    /** Source encoding for recompiled sources. */
-    @Parameter(defaultValue = "${project.build.sourceEncoding}")
+    /**
+     * Source encoding for recompiled sources. Defaults to maven-compiler-plugin's {@code encoding}, or
+     * {@code project.build.sourceEncoding}.
+     */
+    @Parameter
     private String encoding;
 
     /**
      * Extra javac options for recompiled sources, on top of those taken from maven-compiler-plugin
-     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release).
+     * ({@code parameters}, {@code enablePreview}, {@code compilerArgs}, source/target/release,
+     * {@code proc}, {@code annotationProcessors} and {@code annotationProcessorPaths}).
      */
     @Parameter
     private List<String> compilerArgs = new ArrayList<>();
@@ -128,6 +142,14 @@ public class RunMojo extends AbstractMojo {
     /** Skip the goal. */
     @Parameter(property = "tamboui.skip", defaultValue = "false")
     private boolean skip;
+
+    /**
+     * @param repositorySystem resolves annotationProcessorPaths
+     */
+    @Inject
+    public RunMojo(RepositorySystem repositorySystem) {
+        this.repositorySystem = repositorySystem;
+    }
 
     @Override
     public void execute() throws MojoExecutionException {
@@ -171,6 +193,7 @@ public class RunMojo extends AbstractMojo {
         CompilerSettings compiler =
                 CompilerSettings.from(built.getPlugin(CompilerSettings.COMPILER_PLUGIN), built.getProperties());
         List<String> javacArgs = new ArrayList<>(compiler.javacArgs());
+        javacArgs.addAll(annotationProcessingArgs(built, compiler));
         javacArgs.addAll(compilerArgs);
         if (compiler.enablePreview() && !jvm.contains("--enable-preview")) {
             jvm.add("--enable-preview"); // classes compiled with preview features need it to load
@@ -188,7 +211,7 @@ public class RunMojo extends AbstractMojo {
                     .sourceDirs(sources)
                     .resourceDirs(resources)
                     .release(release != null && !release.isBlank() ? release : compiler.release())
-                    .encoding(encoding)
+                    .encoding(encoding != null && !encoding.isBlank() ? encoding : compiler.encoding())
                     .compilerArgs(javacArgs)
                     .workingDir(workingDirectory.toPath())
                     .sessionDir(sessionDirectory.toPath())
@@ -219,6 +242,84 @@ public class RunMojo extends AbstractMojo {
         } catch (Exception e) {
             throw new MojoExecutionException("Dev session failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * The processor path and the generated-sources directory, as maven-compiler-plugin passes them.
+     * Without them javac (JDK 23 and later) runs no processors at all, so a save in a Lombok or
+     * MapStruct project failed to compile in the session.
+     */
+    private List<String> annotationProcessingArgs(MavenProject built, CompilerSettings compiler)
+            throws MojoExecutionException {
+        if (!compiler.annotationProcessing()) {
+            return List.of();
+        }
+        List<String> args = new ArrayList<>();
+        if (!compiler.processorPaths().isEmpty() && !compilerArgs.contains("-processorpath")) {
+            List<String> files = new ArrayList<>();
+            for (Path file : resolveProcessorPath(built, compiler.processorPaths())) {
+                files.add(file.toString());
+            }
+            args.add("-processorpath");
+            args.add(String.join(File.pathSeparator, files));
+        }
+        // Generated sources go where the build puts them; otherwise javac writes them next to the
+        // classes and the session would move them into the classes directory.
+        Path generated = compiler.generatedSourcesDirectory() != null
+                ? Path.of(compiler.generatedSourcesDirectory())
+                : Path.of(built.getBuild().getDirectory(), "generated-sources", "annotations");
+        try {
+            Files.createDirectories(generated);
+        } catch (IOException e) {
+            throw new MojoExecutionException("Cannot create " + generated, e);
+        }
+        args.add("-s");
+        args.add(generated.toAbsolutePath().toString());
+        return args;
+    }
+
+    private List<Path> resolveProcessorPath(MavenProject built, List<CompilerSettings.ProcessorPath> paths)
+            throws MojoExecutionException {
+        CollectRequest collect = new CollectRequest();
+        collect.setRepositories(built.getRemoteProjectRepositories());
+        for (CompilerSettings.ProcessorPath path : paths) {
+            String version = path.version() != null ? path.version() : managedVersion(built, path);
+            if (version == null) {
+                throw new MojoExecutionException("No version for annotation processor path " + path.groupId() + ":"
+                        + path.artifactId() + " (neither in the path nor in dependencyManagement)");
+            }
+            List<Exclusion> exclusions = path.exclusions().stream()
+                    .map(e -> e.split(":", 2))
+                    .map(e -> new Exclusion(e[0], e.length > 1 ? e[1] : "*", "*", "*"))
+                    .toList();
+            collect.addDependency(new Dependency(
+                    new DefaultArtifact(path.groupId(), path.artifactId(), path.classifier(), path.type(), version),
+                    "runtime",
+                    false,
+                    exclusions));
+        }
+        try {
+            return repositorySystem
+                    .resolveDependencies(session.getRepositorySession(), new DependencyRequest(collect, null))
+                    .getArtifactResults()
+                    .stream()
+                    .map(result -> result.getArtifact().getFile().toPath())
+                    .toList();
+        } catch (DependencyResolutionException e) {
+            throw new MojoExecutionException("Cannot resolve annotationProcessorPaths: " + e.getMessage(), e);
+        }
+    }
+
+    private static String managedVersion(MavenProject built, CompilerSettings.ProcessorPath path) {
+        if (built.getDependencyManagement() == null) {
+            return null;
+        }
+        return built.getDependencyManagement().getDependencies().stream()
+                .filter(d -> d.getGroupId().equals(path.groupId())
+                        && d.getArtifactId().equals(path.artifactId()))
+                .map(org.apache.maven.model.Dependency::getVersion)
+                .findFirst()
+                .orElse(null);
     }
 
     private boolean isLastProject() {
