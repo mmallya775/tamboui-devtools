@@ -30,9 +30,6 @@ mvn tamboui-dev:run
 
 Prefer a Run button? See [one-click start from IntelliJ](docs/guide.md#one-click-start-from-intellij).
 
-> Until the plugin is on Maven Central, run `mvn install` in this repository once to put it in
-> your local Maven repository.
-
 ## What happens when you save
 
 | You change | Result |

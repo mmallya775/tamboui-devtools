@@ -20,19 +20,11 @@ The [README](../README.md) covers the basics. This guide has the details.
 
 ## Installation
 
-DevTools isn't on Maven Central yet. Build and install it into your local Maven repository:
+DevTools is on [Maven Central](https://central.sonatype.com/namespace/io.github.mmallya775):
+adding the plugin to your pom (see the README) is all it takes.
 
-```bash
-git clone <this repository>
-cd tamboui-devtools
-mvn install            # add -DskipTests for a faster build
-```
-
-Run this again whenever you pull or change DevTools itself.
-
-Then add the plugin to your app (see the README). `DevState` additionally needs the runtime
-artifact. It has no dependencies of its own, and `optional` keeps it out of projects that depend
-on yours:
+`DevState` additionally needs the runtime artifact. It has no dependencies of its own, and
+`optional` keeps it out of projects that depend on yours:
 
 ```xml
 <dependency>
