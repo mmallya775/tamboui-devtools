@@ -123,6 +123,8 @@ An option normally passes through every layer, in this order:
 ## Conventions
 
 - Java 25 language features are welcome (records, sealed types, pattern matching).
+- Formatting: 4-space indentation, 120-column lines, wrapping like the existing code. Keep
+  formatting changes in their own commit.
 - Every bug fix starts with a test that fails without the fix. Bugs that need a real terminal get
   a step in `tools/tty_smoke_test.py`.
 - One logical change per commit. The message says *why*, not only what.
