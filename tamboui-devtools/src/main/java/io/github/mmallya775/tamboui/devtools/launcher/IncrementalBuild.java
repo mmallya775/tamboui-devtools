@@ -363,9 +363,16 @@ final class IncrementalBuild {
         if (names != null) {
             Charset charset = sourceCharset();
             for (Path source : javaFiles()) {
+                byte[] text;
+                try {
+                    text = Files.readAllBytes(source);
+                } catch (IOException e) {
+                    // Unreadable (another user's file) or gone since the listing: javac couldn't
+                    // compile it either, and it must not fail the build of the saved files.
+                    continue;
+                }
                 // Decoded leniently: a byte the charset can't map only matters if it is in a name.
-                if (names.matcher(new String(Files.readAllBytes(source), charset))
-                        .find()) {
+                if (names.matcher(new String(text, charset)).find()) {
                     result.add(source);
                 }
             }
