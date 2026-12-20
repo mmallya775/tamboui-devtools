@@ -79,4 +79,36 @@ class AnnotationProcessingTest {
                     List.of(), files.filter(f -> f.toString().endsWith(".java")).toList());
         }
     }
+
+    @Test
+    void failedCompileMentionsProcessorsThatAreNotRun() throws Exception {
+        Path processorDir = project.resolve("processor");
+        Javac.compile(project.resolve("processor-src"), processorDir, "proc.GenProcessor", PROCESSOR);
+        Files.createDirectories(processorDir.resolve("META-INF/services"));
+        Files.writeString(
+                processorDir.resolve("META-INF/services/javax.annotation.processing.Processor"), "proc.GenProcessor\n");
+        Path src = project.resolve("src");
+        Path classes = Files.createDirectories(project.resolve("classes"));
+        Files.createDirectories(src.resolve("p"));
+        Files.writeString(src.resolve("p/Gen.java"), "package p; public @interface Gen { }");
+        Files.writeString(
+                src.resolve("p/View.java"),
+                "package p; @Gen public class View { static String s() { return ViewGenerated.hello(); } }");
+        DevConfig config = DevConfig.builder()
+                .mainClass("p.View")
+                .classesDir(classes)
+                .compileClasspath(List.of(classes, processorDir))
+                .sourceDirs(List.of(src))
+                .sessionDir(Files.createDirectories(project.resolve("session")))
+                .build();
+        DevSession session = new DevSession(config, new PrintStream(new ByteArrayOutputStream()));
+
+        session.onSourcesChanged(List.of(
+                new FileChange(src, Path.of("p/Gen.java"), FileChange.Kind.MODIFIED),
+                new FileChange(src, Path.of("p/View.java"), FileChange.Kind.MODIFIED)));
+
+        String log = Files.readString(project.resolve("session").resolve(SessionLayout.LOG_FILE));
+        assertTrue(log.contains("compilation failed"), log);
+        assertTrue(log.contains("annotation processors") && log.contains("-proc:full"), log);
+    }
 }

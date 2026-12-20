@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.zip.ZipFile;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.FileObject;
@@ -46,8 +47,11 @@ final class SourceCompiler {
         }
     }
 
+    private static final String PROCESSOR_SERVICE = "META-INF/services/javax.annotation.processing.Processor";
+
     private final DevConfig config;
     private final JavaCompiler javac;
+    private List<String> processorsNotRun;
 
     SourceCompiler(DevConfig config) {
         this.config = config;
@@ -167,6 +171,54 @@ final class SourceCompiler {
 
         Map<Path, Set<String>> outputs() {
             return Map.copyOf(outputs);
+        }
+    }
+
+    /**
+     * Classpath entries with annotation processors that javac won't run: since JDK 23 it only
+     * runs processors when asked to. Code relying on them (Lombok, MapStruct, ...) then fails to
+     * compile in dev mode although the normal build, configured to run them, succeeds.
+     *
+     * @return file names of those entries, empty if processing is enabled or there are none
+     */
+    synchronized List<String> processorsNotRun() {
+        if (processorsNotRun == null) {
+            processorsNotRun = findProcessorsNotRun();
+        }
+        return processorsNotRun;
+    }
+
+    private List<String> findProcessorsNotRun() {
+        for (String arg : config.compilerArgs) {
+            if (arg.equals("-proc:full")
+                    || arg.equals("-proc:only")
+                    || arg.equals("-processor")
+                    || arg.equals("-processorpath")
+                    || arg.equals("--processor-path")
+                    || arg.equals("--processor-module-path")) {
+                return List.of();
+            }
+        }
+        List<String> found = new ArrayList<>();
+        for (Path entry : config.compileClasspath) {
+            if (hasProcessorService(entry)) {
+                found.add(entry.getFileName().toString());
+            }
+        }
+        return List.copyOf(found);
+    }
+
+    private static boolean hasProcessorService(Path entry) {
+        if (Files.isDirectory(entry)) {
+            return Files.isRegularFile(entry.resolve(PROCESSOR_SERVICE));
+        }
+        if (!Files.isRegularFile(entry)) {
+            return false;
+        }
+        try (ZipFile zip = new ZipFile(entry.toFile())) {
+            return zip.getEntry(PROCESSOR_SERVICE) != null;
+        } catch (IOException e) {
+            return false;
         }
     }
 

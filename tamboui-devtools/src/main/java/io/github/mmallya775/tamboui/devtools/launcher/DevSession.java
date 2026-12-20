@@ -40,7 +40,9 @@ public final class DevSession {
     private final Semaphore relaunch = new Semaphore(0);
     private volatile boolean appRunning;
     private volatile Process process;
+    private final SourceCompiler compiler;
     private final IncrementalBuild build;
+    private boolean processorHintGiven;
 
     /**
      * @param config  session configuration
@@ -50,7 +52,8 @@ public final class DevSession {
         this.config = config;
         this.console = console;
         this.log = new DevLog(config.sessionDir.resolve(SessionLayout.LOG_FILE), "dev", console, () -> !appRunning);
-        this.build = new IncrementalBuild(config, new SourceCompiler(config));
+        this.compiler = new SourceCompiler(config);
+        this.build = new IncrementalBuild(config, compiler);
     }
 
     /**
@@ -271,11 +274,25 @@ public final class DevSession {
             }
             writeStatus("ERROR", result.firstError(), result.report());
             log.info("compilation failed (" + result.firstError() + "):" + System.lineSeparator() + result.report());
+            hintAtProcessors();
             return false;
         } catch (IOException | RuntimeException e) {
             writeStatus("ERROR", e.toString(), "");
             log.info("compiler crashed: " + e);
             return false;
+        }
+    }
+
+    private void hintAtProcessors() {
+        if (processorHintGiven) {
+            return;
+        }
+        List<String> processors = compiler.processorsNotRun();
+        if (!processors.isEmpty()) {
+            processorHintGiven = true;
+            log.info("note: annotation processors on the classpath are not run in dev mode " + processors
+                    + ". If the error is in code they generate, add -proc:full to the DevTools plugin's"
+                    + " compilerArgs (see the guide).");
         }
     }
 
