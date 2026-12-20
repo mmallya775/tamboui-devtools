@@ -295,6 +295,50 @@ class StructuralSwapIT {
     }
 
     @Test
+    void classLoadedAfterTheSwapThatCannotBeLinkedRestarts() throws Exception {
+        // A serializable method reference to a moved method can't be rewritten. The class must not
+        // load as compiled (its first use would fail with a linkage error): the app restarts.
+        start(view(HANDLER + """
+            static int ticks;
+            static class Late { static String text() { return "late"; } }
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            static int ticks;
+            static class Late {
+                static String text() {
+                    Runnable r = (Runnable & java.io.Serializable) View::tick;
+                    r.run();
+                    return "late" + ticks;
+                }
+            }
+            public String render() { return "v2"; }
+            private static void tick() { ticks++; }
+            """), " v2 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            static int ticks;
+            static class Late {
+                static String text() {
+                    Runnable r = (Runnable & java.io.Serializable) View::tick;
+                    r.run();
+                    return "late" + ticks;
+                }
+            }
+            public String render() {
+                try {
+                    return Late.text();
+                } catch (Throwable t) { // like TamboUI's error screen
+                    return t.toString();
+                }
+            }
+            private static void tick() { ticks++; }
+            """));
+        assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart: " + log());
+        assertTrue(Files.exists(session.resolve(SessionLayout.RESTART_MARKER)), "restart marker missing");
+        assertLogged("restarting: app/View$Late can't be linked to methods added by hot swap");
+    }
+
+    @Test
     void addedFieldStillRestarts() throws Exception {
         start(view(HANDLER + """
             public String render() { return "v1"; }

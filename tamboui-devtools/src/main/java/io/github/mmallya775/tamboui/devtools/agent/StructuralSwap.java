@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Lets the agent hot-swap changes that add or remove lambdas and private helper methods, or add
@@ -46,12 +47,20 @@ final class StructuralSwap implements ClassFileTransformer {
     private final AgentLogger log;
     private final Map<ClassLoader, Map<String, History>> histories = new WeakHashMap<>();
     private final Map<String, Optional<Path>> locations = new ConcurrentHashMap<>();
+    private final Consumer<String> restart;
     private volatile Map<String, List<MovedMethod>> moved = Map.of();
 
-    StructuralSwap(List<Path> classesDirs, AgentLogger log) {
+    /**
+     * @param classesDirs the app's compiled-class directories
+     * @param log         agent log
+     * @param restart     asks for a restart, with the reason; called when a class loaded after a swap
+     *                    can't be linked to the methods the swap moved
+     */
+    StructuralSwap(List<Path> classesDirs, AgentLogger log, Consumer<String> restart) {
         this.classesDirs =
                 classesDirs.stream().map(p -> p.toAbsolutePath().normalize()).toList();
         this.log = log;
+        this.restart = restart;
     }
 
     @Override
@@ -67,12 +76,19 @@ final class StructuralSwap implements ClassFileTransformer {
                 || !isAppClass(className, protectionDomain)) {
             return null;
         }
-        try {
-            byte[] rewritten = null;
-            Map<String, List<MovedMethod>> current = moved;
-            if (!current.isEmpty()) {
+        byte[] rewritten = null;
+        Map<String, List<MovedMethod>> current = moved;
+        if (!current.isEmpty()) {
+            try {
                 rewritten = SwapPlanner.rewriteReferences(classfileBuffer, MovedIndex.of(current), classFile(loader));
+            } catch (Throwable t) {
+                // Loaded as compiled, its calls to moved methods would fail with a linkage error when
+                // they run. Only a restart can make it consistent again.
+                restart.accept(className + " can't be linked to methods added by hot swap: " + t.getMessage());
+                return null;
             }
+        }
+        try {
             History h = History.loaded(classfileBuffer);
             if (rewritten != null) {
                 h = new History(rewritten, h.lastBytes(), h.renames(), h.lambdaNamesUsed());

@@ -61,7 +61,14 @@ public final class DevAgent {
             log.info("cannot read session config, agent disabled: " + e);
             return;
         }
-        StructuralSwap structural = new StructuralSwap(config.classesDirs(), log);
+        // The callback runs inside class loading (a transformer): restart from another thread.
+        StructuralSwap structural = new StructuralSwap(
+                config.classesDirs(),
+                log,
+                reason -> Thread.ofPlatform()
+                        .daemon()
+                        .name("tamboui-dev-restart-request")
+                        .start(() -> requestRestart(reason)));
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
         AutoRestore.install(session, config.restoreState(), log);
