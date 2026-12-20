@@ -36,6 +36,7 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
     private volatile String swapText;
     private volatile long swapUntil;
     private volatile String errorText;
+    private volatile boolean broken;
     private String statusText;
 
     private StatusOverlay(Path statusFile) {
@@ -96,13 +97,22 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         timer.schedule(DevAgent::repaintAll, SWAP_BADGE_MILLIS + 50, TimeUnit.MILLISECONDS);
     }
 
+    /** Runs on the app's render thread: nothing may be thrown from here into TamboUI. */
     @Override
     public void process(Frame frame) {
-        String error = errorText;
-        if (error != null) {
-            draw(frame, error, ERROR);
-        } else if (swapText != null && System.currentTimeMillis() < swapUntil) {
-            draw(frame, swapText, OK);
+        if (broken) {
+            return;
+        }
+        try {
+            String error = errorText;
+            if (error != null) {
+                draw(frame, error, ERROR);
+            } else if (swapText != null && System.currentTimeMillis() < swapUntil) {
+                draw(frame, swapText, OK);
+            }
+        } catch (LinkageError | RuntimeException e) {
+            broken = true;
+            LinkageProblems.report("status badge", e);
         }
     }
 

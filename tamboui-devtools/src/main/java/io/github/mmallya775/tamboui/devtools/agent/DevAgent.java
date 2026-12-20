@@ -73,6 +73,7 @@ public final class DevAgent {
         inst.addTransformer(structural);
         swapper = new HotSwapper(inst, structural, log);
         FinalFields.setLogger(log);
+        LinkageProblems.setLogger(log);
         AutoRestore.install(session, config.restoreState(), log);
         inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
@@ -169,7 +170,11 @@ public final class DevAgent {
                 log.info("hot-swapped " + s.classNames().size() + " class(es): " + s.classNames());
                 boolean recovered = false;
                 for (Object runner : RunnerRegistry.runners()) {
-                    recovered |= TamboUiBridge.clearErrorState(runner);
+                    try {
+                        recovered |= TamboUiBridge.clearErrorState(runner);
+                    } catch (Throwable t) { // the bridge itself may not link against this TamboUI
+                        log.info("leaving the error screen failed: " + t);
+                    }
                 }
                 ui.notifySwap(s.classNames().size(), recovered);
                 repaintAll();
