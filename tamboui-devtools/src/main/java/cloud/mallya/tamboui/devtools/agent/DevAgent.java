@@ -75,10 +75,22 @@ public final class DevAgent {
             log.info("cannot watch " + config.classesDirs() + ": " + e);
             return;
         }
-        PokeServer.start(session, () -> {
+        java.net.ServerSocket pokeServer = PokeServer.start(session, () -> {
             ui.refreshStatus();
             watcher.scanNow();
         }, log);
+        // A thread blocked in native I/O (the watch service poll, accept) makes JVM exit take
+        // ~300 ms longer; closing them first keeps quitting and restarting the app fast.
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            watcher.close();
+            if (pokeServer != null) {
+                try {
+                    pokeServer.close();
+                } catch (IOException ignored) {
+                    // exiting anyway
+                }
+            }
+        }, "tamboui-dev-agent-shutdown"));
         log.info("agent ready (hotswap=" + config.hotswap() + ", pid=" + ProcessHandle.current().pid() + ")");
     }
 

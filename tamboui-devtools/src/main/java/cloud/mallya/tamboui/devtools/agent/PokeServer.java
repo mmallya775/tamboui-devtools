@@ -21,7 +21,8 @@ final class PokeServer {
     private PokeServer() {
     }
 
-    static void start(Path session, Runnable onPoke, AgentLogger log) {
+    /** @return the server socket, or null if it could not be opened */
+    static ServerSocket start(Path session, Runnable onPoke, AgentLogger log) {
         try {
             ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
             Path portFile = session.resolve(SessionLayout.AGENT_PORT_FILE);
@@ -43,8 +44,10 @@ final class PokeServer {
             }, "tamboui-dev-poke");
             thread.setDaemon(true);
             thread.start();
+            return server;
         } catch (IOException e) {
             log.info("poke server unavailable, relying on file watching: " + e);
+            return null;
         }
     }
 }
