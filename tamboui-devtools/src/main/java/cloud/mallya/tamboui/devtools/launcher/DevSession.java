@@ -108,6 +108,7 @@ public final class DevSession {
             return exitCode;
         } finally {
             Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.STATE_FILE));
+            Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.APP_STATE_FILE));
             try {
                 Runtime.getRuntime().removeShutdownHook(killChild);
             } catch (IllegalStateException ignored) {
@@ -173,6 +174,7 @@ public final class DevSession {
         Files.createDirectories(config.sessionDir);
         for (String stale : List.of(
                 SessionLayout.STATE_FILE,
+                SessionLayout.APP_STATE_FILE,
                 SessionLayout.RESTART_MARKER,
                 SessionLayout.STATUS_FILE,
                 SessionLayout.LOG_FILE)) {
@@ -183,6 +185,7 @@ public final class DevSession {
         p.setProperty(SessionLayout.KEY_HOTSWAP, Boolean.toString(config.hotswap));
         p.setProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, Boolean.toString(config.restartOnResourceChange));
         p.setProperty(SessionLayout.KEY_OVERLAY, Boolean.toString(config.overlay));
+        p.setProperty(SessionLayout.KEY_RESTORE_STATE, Boolean.toString(config.restoreState));
         try (var out = Files.newOutputStream(config.sessionDir.resolve(SessionLayout.CONFIG_FILE))) {
             p.store(out, "TamboUI dev session");
         }

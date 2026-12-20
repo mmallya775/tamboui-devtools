@@ -31,6 +31,7 @@ public final class DevConfig {
     final boolean hotswap;
     final boolean restartOnResourceChange;
     final boolean overlay;
+    final boolean restoreState;
     final boolean fastStartup;
 
     private DevConfig(Builder b) {
@@ -60,6 +61,7 @@ public final class DevConfig {
         this.hotswap = b.hotswap;
         this.restartOnResourceChange = b.restartOnResourceChange;
         this.overlay = b.overlay;
+        this.restoreState = b.restoreState;
         this.fastStartup = b.fastStartup;
     }
 
@@ -108,6 +110,7 @@ public final class DevConfig {
         private boolean hotswap = true;
         private boolean restartOnResourceChange = true;
         private boolean overlay = true;
+        private boolean restoreState = true;
         private boolean fastStartup = true;
 
         private Builder() {}
@@ -217,6 +220,15 @@ public final class DevConfig {
         /** @param v draw the status badge into the app (default true) @return this */
         public Builder overlay(boolean v) {
             overlay = v;
+            return this;
+        }
+
+        /**
+         * @param v carry the app's objects across restarts automatically (default true)
+         * @return this
+         */
+        public Builder restoreState(boolean v) {
+            restoreState = v;
             return this;
         }
 

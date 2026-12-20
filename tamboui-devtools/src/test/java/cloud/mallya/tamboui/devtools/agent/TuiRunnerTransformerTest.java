@@ -59,6 +59,32 @@ class TuiRunnerTransformerTest {
     }
 
     @Test
+    void runHandsHandlerAndRendererToAutoRestoreBeforeAnythingElse() throws Exception {
+        byte[] original;
+        try (InputStream in = ClassLoader.getSystemResourceAsStream(TuiRunnerTransformer.TARGET + ".class")) {
+            original = in.readAllBytes();
+        }
+        byte[] transformed =
+                TuiRunnerTransformer.instrument(original, getClass().getClassLoader());
+
+        MethodModel run = ClassFile.of().parse(transformed).methods().stream()
+                .filter(m -> m.methodName().equalsString("run")
+                        && m.methodTypeSymbol().equals(TuiRunnerTransformer.RunEntryHook.RUN))
+                .findFirst()
+                .orElseThrow();
+        List<Object> instructions = new ArrayList<>();
+        run.code().orElseThrow().forEach(e -> {
+            if (e instanceof java.lang.classfile.Instruction) {
+                instructions.add(e);
+            }
+        });
+        InvokeInstruction call = (InvokeInstruction) instructions.get(3);
+        assertEquals(AutoRestore.class.getName().replace('.', '/'), call.owner().asInternalName());
+        assertEquals("runStarting", call.name().stringValue());
+        assertTrue(ClassFile.of().verify(transformed).isEmpty());
+    }
+
+    @Test
     void otherClassesAreLeftAlone() {
         TuiRunnerTransformer transformer = new TuiRunnerTransformer(m -> {});
         assertNull(transformer.transform(null, "com/acme/App", null, null, new byte[0]));

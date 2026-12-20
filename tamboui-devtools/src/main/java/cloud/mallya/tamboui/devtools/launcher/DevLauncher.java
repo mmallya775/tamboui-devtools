@@ -75,6 +75,7 @@ public final class DevLauncher {
                 case "--java" -> b.javaExecutable(Path.of(value(args, ++i, a)));
                 case "--no-hotswap" -> b.hotswap(false);
                 case "--no-overlay" -> b.overlay(false);
+                case "--no-restore-state" -> b.restoreState(false);
                 case "--no-resource-restart" -> b.restartOnResourceChange(false);
                 case "--no-fast-startup" -> b.fastStartup(false);
                 default -> throw new IllegalArgumentException("unknown option " + a);
@@ -125,6 +126,7 @@ public final class DevLauncher {
               --java <path>             java executable for the app
               --no-hotswap              always restart instead of hot swapping
               --no-overlay              do not draw the status badge into the app
+              --no-restore-state        do not carry the app's state across restarts
               --no-resource-restart     do not restart when resources change
               --no-fast-startup         do not add startup-oriented JVM flags
             """;

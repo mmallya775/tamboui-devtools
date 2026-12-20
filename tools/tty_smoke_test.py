@@ -4,7 +4,8 @@ End-to-end check of a real dev session in a pseudo-terminal (Linux/macOS).
 
 Runs `mvn tamboui-dev:run` on a temporary copy of examples/counter-app, presses keys and edits
 sources like a user, and reads the screen through a terminal emulator. Covers what unit tests
-cannot: the TTY hand-over, hot swap, the in-app badge, restart with DevState, terminal cleanup.
+cannot: the TTY hand-over, hot swap, the in-app badge, restart with DevState and with automatic
+state restore, terminal cleanup.
 
     pip install pyte
     mvn install                        # the example uses the installed plugin
@@ -125,6 +126,18 @@ def main():
              "    private int extra;\n\n    int extra() {\n        return extra;\n    }\n\n    int count() {")
         edit("View.java", '"Count: " + state.count()', '"Count: " + state.count() + " extra: " + state.extra()')
         check("structural change restarts with DevState restored", session.wait_for(r"Count: 3 extra: 0", 60))
+
+        # Without DevState, the agent restores the app's objects by itself.
+        edit("CounterApp.java", 'DevState.retain("counter", CounterState::new)', "new CounterState()")
+        edit("CounterState.java", "    private int extra;", "    private int extra;\n    private int more;")
+        edit("View.java", '" extra: " + state.extra()', '" extra: " + state.extra() + " more"')
+        check("restart without DevState", session.wait_for(r"extra: 0 more", 60))
+        session.send("r++")
+        check("keys reach the restarted app", session.wait_for(r"Count: 2 extra: 0 more"))
+        edit("CounterState.java", "    private int more;", "    private int more;\n    private int evenMore;")
+        edit("View.java", '" more"', '" more2"')
+        check("structural change restarts with state restored automatically",
+              session.wait_for(r"Count: 2 extra: 0 more2", 60))
 
         session.send("q")
         check("quitting ends the session with exit 0", session.finish() == 0)

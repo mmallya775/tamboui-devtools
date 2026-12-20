@@ -87,6 +87,13 @@ public class RunMojo extends AbstractMojo {
     @Parameter(property = "tamboui.overlay", defaultValue = "true")
     private boolean overlay;
 
+    /**
+     * Carry the app's in-memory state (its objects, scroll positions, selections) across restarts,
+     * without any code in the app.
+     */
+    @Parameter(property = "tamboui.restoreState", defaultValue = "true")
+    private boolean restoreState;
+
     /** Add JVM options that make restarts faster (C1 only, CDS). */
     @Parameter(property = "tamboui.fastStartup", defaultValue = "true")
     private boolean fastStartup;
@@ -197,6 +204,7 @@ public class RunMojo extends AbstractMojo {
                     .hotswap(hotswap)
                     .restartOnResourceChange(restartOnResourceChange)
                     .overlay(overlay)
+                    .restoreState(restoreState)
                     .fastStartup(fastStartup);
         } catch (Exception e) {
             throw new MojoExecutionException("Cannot resolve the project classpath", e);

@@ -18,9 +18,15 @@ import java.util.Properties;
  * @param hotswap                 whether to try redefining classes before restarting
  * @param restartOnResourceChange whether a changed non-class file restarts the app
  * @param overlay                 whether to draw the status badge into the app
+ * @param restoreState            whether to carry the app's objects across restarts automatically
  */
 record AgentConfig(
-        Path session, List<Path> classesDirs, boolean hotswap, boolean restartOnResourceChange, boolean overlay) {
+        Path session,
+        List<Path> classesDirs,
+        boolean hotswap,
+        boolean restartOnResourceChange,
+        boolean overlay,
+        boolean restoreState) {
 
     static AgentConfig load(Path session) throws IOException {
         Properties p = new Properties();
@@ -37,6 +43,7 @@ record AgentConfig(
                 dirs,
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_HOTSWAP, "true")),
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, "true")),
-                Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_OVERLAY, "true")));
+                Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_OVERLAY, "true")),
+                Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTORE_STATE, "true")));
     }
 }

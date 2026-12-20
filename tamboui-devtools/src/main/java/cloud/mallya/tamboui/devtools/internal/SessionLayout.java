@@ -18,6 +18,12 @@ public final class SessionLayout {
     /** Serialized {@code DevState} values, kept between restarts. */
     public static final String STATE_FILE = "state.bin";
 
+    /**
+     * The app's object graph, captured by the agent when it restarts the app and merged into the
+     * next run (automatic state restore, no app code involved).
+     */
+    public static final String APP_STATE_FILE = "app-state.bin";
+
     /** Marker written by the agent when the app has to be restarted (as opposed to quitting). */
     public static final String RESTART_MARKER = "restart.requested";
 
@@ -38,6 +44,7 @@ public final class SessionLayout {
     public static final String KEY_HOTSWAP = "hotswap";
     public static final String KEY_RESTART_ON_RESOURCE_CHANGE = "restartOnResourceChange";
     public static final String KEY_OVERLAY = "overlay";
+    public static final String KEY_RESTORE_STATE = "restoreState";
 
     private SessionLayout() {}
 
