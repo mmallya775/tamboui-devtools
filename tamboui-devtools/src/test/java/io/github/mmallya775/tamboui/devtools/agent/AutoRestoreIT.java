@@ -17,6 +17,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 /**
  * Restarts a real JVM through the agent after a structural change and checks that the app's state
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir;
  * stand-in {@code dev.tamboui.tui.TuiRunner} with the same {@code run(EventHandler, Renderer)}
  * signature; the agent instruments it exactly like the real one. Events are lines on stdin.
  */
+@Execution(ExecutionMode.CONCURRENT) // every test starts its own JVM in its own directory
 class AutoRestoreIT {
 
     private static final String EVENT_HANDLER = """
@@ -60,7 +63,22 @@ class AutoRestoreIT {
                 }
             }
             public void quit() { running = false; }
+            public void dispatch(dev.tamboui.tui.event.Event event) {}
             public boolean isRunning() { return running; }
+        }
+        """;
+
+    // Just enough of TamboUI's event API for the agent's TamboUiBridge to link, so that the
+    // restart quits the runner instead of waiting for the agent's exit timeout.
+    private static final String EVENT = """
+        package dev.tamboui.tui.event;
+        public interface Event {}
+        """;
+
+    private static final String RESIZE_EVENT = """
+        package dev.tamboui.tui.event;
+        public record ResizeEvent(int width, int height) implements Event {
+            public static ResizeEvent of(int width, int height) { return new ResizeEvent(width, height); }
         }
         """;
 
@@ -137,6 +155,7 @@ class AutoRestoreIT {
         assertTrue(!restored.split(" ")[0].equals(first.split(" ")[0]), "expected a new JVM");
         String log = Files.readString(session.resolve(SessionLayout.LOG_FILE));
         assertTrue(log.contains("restored "), log);
+        assertTrue(!log.contains("quit failed"), log);
         assertTrue(Files.notExists(session.resolve(SessionLayout.APP_STATE_FILE)), "state must be used once");
     }
 
@@ -164,6 +183,8 @@ class AutoRestoreIT {
         Path src = tmp.resolve("src");
         Path classes = tmp.resolve("classes");
         Path session = Files.createDirectories(tmp.resolve("session"));
+        Javac.compile(src, classes, "dev.tamboui.tui.event.Event", EVENT);
+        Javac.compile(src, classes, "dev.tamboui.tui.event.ResizeEvent", RESIZE_EVENT);
         Javac.compile(src, classes, "dev.tamboui.tui.EventHandler", EVENT_HANDLER);
         Javac.compile(src, classes, "dev.tamboui.tui.Renderer", RENDERER);
         Javac.compile(src, classes, "dev.tamboui.tui.TuiRunner", TUI_RUNNER);

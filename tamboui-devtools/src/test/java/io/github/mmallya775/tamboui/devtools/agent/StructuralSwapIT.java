@@ -19,12 +19,15 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 
 /**
  * Hot swaps of changes that add or remove methods, which standard HotSpot can't redefine as
  * compiled, in a real JVM with the agent attached. Every swap must keep the process (same pid) and
  * its state, and show the new behaviour.
  */
+@Execution(ExecutionMode.CONCURRENT) // every test starts its own JVM in its own directory
 class StructuralSwapIT {
 
     /** Prints the view, plus a lambda created once at startup (like a handler passed to tui.run). */

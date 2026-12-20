@@ -16,19 +16,28 @@ directory (`target/tamboui-dev`).
 ```bash
 mvn install                         # build, run all tests, install to ~/.m2 (under 10 s)
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
-python3 tools/tty_smoke_test.py     # real-terminal end-to-end check (needs: pip install pyte, mvn install)
-python3 tools/tty_state_test.py     # real-terminal check that UI state survives hot swaps
+python3 tools/run_tty_tests.py      # all real-terminal tests (needs: pip install pyte, mvn install)
+python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-app (resource edits)
+python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
+python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
+python3 tools/check_links.py        # relative links and anchors in the Markdown files
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
 - `*IT.java` tests start real JVMs with the agent attached. Surefire runs them together with the
   unit tests (see the parent pom).
+- Test classes run in parallel, and so do the methods of the IT classes marked
+  `@Execution(CONCURRENT)` (`src/test/resources/junit-platform.properties`). Give every test its
+  own `@TempDir`; a test that changes JVM-wide state (system properties, `DevState`) must declare
+  it with `@ResourceLock`. Wait for conditions with a deadline, never for a fixed time.
 - `examples/` is **not** a reactor module. It uses the *installed* plugin, so run `mvn install`
   before trying a change there.
 - Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
-  with `tools/tty_smoke_test.py` or by hand in a terminal. Run it after changes to the agent,
-  the overlay, or the supervisor's process handling; run `tools/tty_state_test.py` too after
-  changes to swapping or repainting.
+  with the terminal tests or by hand in a terminal. Run `tools/run_tty_tests.py` after changes to
+  the agent, the overlay, swapping, repainting, state restore or the supervisor's process
+  handling. They share `tools/ttylib.py` (a dev session on a temporary copy of an example, read
+  through the pyte emulator); `KEEP_WORK=1` keeps the copy and its `dev.log`. They need only
+  Python 3 and pyte, and CI runs them on Linux (`.github/workflows/ci.yml`).
 
 ## Layout
 
@@ -67,8 +76,14 @@ tamboui-devtools-maven-plugin/        RunMojo (goal tamboui-dev:run), CompilerSe
 examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
 examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
 examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
+examples/css-app/                     Toolkit styled by a .tcss stylesheet (not in the reactor)
+tools/ttylib.py                       pseudo-terminal session helpers shared by the scripts below
+tools/run_tty_tests.py                runs every terminal test
 tools/tty_smoke_test.py               pseudo-terminal end-to-end test
-tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps
+tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
+tools/bench_reload.py                 reload latency benchmark
+tools/check_links.py                  Markdown link checker
+.github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
 
@@ -135,7 +150,8 @@ edits win over old runtime values. All writes are planned first and applied at t
   must go through the restart path. When in doubt, refuse (`SwapPlanner.Refusal`) and restart:
   a restart costs state, a wrong swap costs trust.
 - **Keep reloads fast.** Hot swap takes ~0.1 s and a restart ~0.5 s from save to screen. Measure
-  before and after anything on that path. Don't leave threads blocked in native I/O at exit: on
+  before and after anything on that path with `tools/bench_reload.py`, on an otherwise idle
+  machine (other builds running at the same time easily double the numbers). Don't leave threads blocked in native I/O at exit: on
   JDK 25 that alone adds ~300 ms to every restart, which is why the agent closes its watch
   service and socket in a shutdown hook.
 - `DevState` must stay a no-op outside dev mode (no session property → return
@@ -191,7 +207,7 @@ An option normally passes through every layer, in this order:
 - Formatting: 4-space indentation, 120-column lines, wrapping like the existing code. Keep
   formatting changes in their own commit.
 - Every bug fix starts with a test that fails without the fix. Bugs that need a real terminal get
-  a step in `tools/tty_smoke_test.py`.
+  a step in a terminal test (`tools/tty_smoke_test.py` or `tools/tty_state_test.py`).
 - One logical change per commit. The message says *why*, not only what.
 - User-facing docs: keep the README short; details go in `docs/guide.md`.
 - The groupId is `io.github.mmallya775` (the Maven Central namespace of the GitHub account) and

@@ -17,137 +17,11 @@ checks that a structural edit (a new field, so a restart) restores that state au
     mvn install                        # the examples use the installed plugin
     python3 tools/tty_state_test.py [stateful|toolkit]
 """
-import os, re, shutil, sys, tempfile, time
+import os, re, sys
 
-sys.dont_write_bytecode = True  # don't leave a __pycache__ behind when importing the smoke test
-from tty_smoke_test import ROOT, Session
-
-POLL = 0.02
-
-
-class Failed(Exception):
-    pass
-
-
-class App:
-    """A dev session on a temporary copy of one example."""
-
-    def __init__(self, example, package):
-        self.work = tempfile.mkdtemp(prefix="tamboui-dev-state-")
-        self.dir = os.path.join(self.work, example)
-        shutil.copytree(os.path.join(ROOT, "examples", example), self.dir,
-                        ignore=shutil.ignore_patterns("target", "build", ".gradle"))
-        self.src = os.path.join(self.dir, "src", "main", "java", *package.split("."))
-        self.log = os.path.join(self.dir, "target", "tamboui-dev", "dev.log")
-        self.session = Session(self.dir)
-
-    def close(self):
-        self.session.kill()
-        if os.environ.get("KEEP_WORK"):  # keep the copy and its dev.log for debugging
-            print(f"kept {self.work}")
-        else:
-            shutil.rmtree(self.work, ignore_errors=True)
-
-    # --- screen -------------------------------------------------------------------------------
-
-    def text(self):
-        return self.session.text()
-
-    def wait(self, predicate, what, timeout=15):
-        """Polls the screen every POLL seconds until predicate(screen text) holds."""
-        end = time.time() + timeout
-        while time.time() < end:
-            if not self.session.pump(POLL):
-                break
-            try:
-                if predicate(self.text()):
-                    return
-            except Failed:
-                pass  # e.g. a cell not drawn yet
-        raise Failed(f"timed out waiting for {what}\n{self.text()}")
-
-    def wait_re(self, pattern, timeout=15):
-        self.wait(lambda t: re.search(pattern, t), repr(pattern), timeout)
-
-    def keys(self, keys, settle_pattern):
-        self.session.send(keys)
-        self.wait_re(settle_pattern)
-
-    def cell(self, pattern):
-        """The screen cell at the first character of the first match of `pattern`."""
-        for y, line in enumerate(self.session.screen.display):
-            m = re.search(pattern, line)
-            if m:
-                return self.session.screen.buffer[y][m.start()]
-        raise Failed(f"{pattern!r} not on screen\n{self.text()}")
-
-    def column_of(self, pattern):
-        for line in self.session.screen.display:
-            m = re.search(pattern, line)
-            if m:
-                return m.start()
-        return -1
-
-    # --- dev.log ------------------------------------------------------------------------------
-
-    def log_text(self):
-        try:
-            with open(self.log, encoding="utf-8", errors="replace") as f:
-                return f.read()
-        except FileNotFoundError:
-            return ""
-
-    def pids(self):
-        return re.findall(r"app started \(pid (\d+)\)", self.log_text())
-
-    def state_restored(self):
-        """Whether the agent logged a successful automatic state restore."""
-        return re.search(r"restored \d+ value\(s\) of the previous run's state", self.log_text()) is not None
-
-    def runs_started(self):
-        """How many runs have reached TuiRunner, i.e. own the terminal and draw."""
-        return self.log_text().count("TuiRunner started")
-
-    def wait_restarted(self, runs_before, predicate, what):
-        """Waits until a new run has taken over the terminal, then until predicate(screen) holds.
-        Until then the screen still shows the old run's last frame."""
-        self.wait(lambda t: self.runs_started() > runs_before, "the new run to take over the terminal", 60)
-        self.wait(lambda t: predicate(t) and self.state_restored(), what)
-
-    def swaps(self):
-        return self.log_text().count("hot-swapped")
-
-    # --- edits --------------------------------------------------------------------------------
-
-    def edit(self, name, old, new=None):
-        """Replaces `old` by `new` in one write; `old` may be a list of (old, new) pairs."""
-        path = os.path.join(self.src, name)
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-        for o, n in old if isinstance(old, list) else [(old, new)]:
-            if o not in text:
-                raise Failed(f"{o!r} not found in {name}")
-            text = text.replace(o, n, 1)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-
-    def swap(self, name, old, new, shows, timeout=15):
-        """Edits a file and waits until the swap is logged and `shows(screen)` holds."""
-        before = self.swaps()
-        start = time.time()
-        self.edit(name, old, new)
-        self.wait(lambda t: self.swaps() > before and shows(t), f"hot swap of {name}: {old!r} -> {new!r}", timeout)
-        return time.time() - start
-
-
-class Checks:
-    def __init__(self):
-        self.failures = 0
-
-    def __call__(self, name, ok, detail=""):
-        print(("PASS " if ok else "FAIL ") + name + (f"\n     {detail}" if detail and not ok else ""), flush=True)
-        if not ok:
-            self.failures += 1
+sys.dont_write_bytecode = True  # no __pycache__ in tools/
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ttylib import START_TIMEOUT, App, Failed, run_suites
 
 
 # ---------------------------------------------------------------------------------------------
@@ -178,7 +52,7 @@ def stateful_all(app):
 def test_stateful(check):
     app = App("stateful-app", "com.example.stateful")
     try:
-        app.wait_re(r"Item 001", 120)
+        app.wait_re(r"Item 001", START_TIMEOUT)
         check("stateful: app renders", True)
         pid = app.pids()
 
@@ -272,7 +146,9 @@ def test_stateful(check):
               + "\n" + app.text())
 
         app.session.send("q")
-        check("stateful: quits with exit 0", app.session.finish() == 0)
+        code = app.session.finish()
+        check("stateful: quits with exit 0", code == 0, f"exit code {code}")
+        check("stateful: no process left behind", not app.session.leftovers())
     finally:
         app.close()
 
@@ -299,7 +175,7 @@ def toolkit_snapshot(app):
 def test_toolkit(check):
     app = App("toolkit-app", "com.example.toolkit")
     try:
-        app.wait_re(r"Fruit 001", 120)
+        app.wait_re(r"Fruit 001", START_TIMEOUT)
         check("toolkit: app renders", True)
         app.wait_re(r"focus=fruits")
         pid = app.pids()
@@ -371,21 +247,10 @@ def test_toolkit(check):
         app.session.send("\x03")
         code = app.session.finish()
         check("toolkit: quits with exit 0", code == 0, f"exit code {code}\n{app.text()}")
+        check("toolkit: no process left behind", not app.session.leftovers())
     finally:
         app.close()
 
 
-def main():
-    which = sys.argv[1:] or ["stateful", "toolkit"]
-    check = Checks()
-    for name in which:
-        try:
-            {"stateful": test_stateful, "toolkit": test_toolkit}[name](check)
-        except Failed as e:
-            check(f"{name}: {str(e).splitlines()[0]}", False, "\n".join(str(e).splitlines()[1:]))
-    print("all checks passed" if check.failures == 0 else f"{check.failures} check(s) failed")
-    sys.exit(1 if check.failures else 0)
-
-
 if __name__ == "__main__":
-    main()
+    run_suites({"stateful": test_stateful, "toolkit": test_toolkit}, sys.argv[1:])

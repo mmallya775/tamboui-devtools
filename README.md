@@ -57,7 +57,8 @@ the guide.
   multi-module projects, Gradle, troubleshooting and how it works.
 - [examples/counter-app](examples/counter-app): a small app to try it on.
   [stateful-app](examples/stateful-app) and [toolkit-app](examples/toolkit-app) show scroll
-  positions, selections, focus and typed text surviving reloads.
+  positions, selections, focus and typed text surviving reloads; [css-app](examples/css-app) a
+  stylesheet edit. Each has a short README of what to try.
 - [CLAUDE.md](CLAUDE.md): architecture and guidelines for contributors (people and AI assistants).
 
 Requires JDK 25 and TamboUI 0.7.0 or newer.
