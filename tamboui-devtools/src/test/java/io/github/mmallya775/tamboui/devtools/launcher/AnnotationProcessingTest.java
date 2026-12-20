@@ -1,0 +1,82 @@
+package io.github.mmallya775.tamboui.devtools.launcher;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
+import io.github.mmallya775.tamboui.devtools.testsupport.Javac;
+import io.github.mmallya775.tamboui.devtools.watch.FileChange;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Annotation processors that the user enabled for dev mode (e.g. with -proc:full). */
+class AnnotationProcessingTest {
+
+    /** Generates p.Generated for every class annotated with @p.Gen, as a source file. */
+    private static final String PROCESSOR = """
+        package proc;
+        import java.util.Set;
+        import javax.annotation.processing.*;
+        import javax.lang.model.SourceVersion;
+        import javax.lang.model.element.*;
+        @SupportedAnnotationTypes("p.Gen")
+        public class GenProcessor extends AbstractProcessor {
+            @Override public SourceVersion getSupportedSourceVersion() { return SourceVersion.latestSupported(); }
+            @Override public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                for (Element e : round.getElementsAnnotatedWith(processingEnv.getElementUtils().getTypeElement("p.Gen"))) {
+                    String name = e.getSimpleName() + "Generated";
+                    try (var w = processingEnv.getFiler().createSourceFile("p." + name, e).openWriter()) {
+                        w.write("package p; public class " + name + " { public static String hello() { return \\"hi\\"; } }");
+                    } catch (java.io.IOException ex) {
+                        throw new RuntimeException(ex);
+                    }
+                }
+                return true;
+            }
+        }
+        """;
+
+    @TempDir
+    Path project;
+
+    @Test
+    void generatedSourcesStayOutOfTheClassesDirectory() throws Exception {
+        Path processorDir = project.resolve("processor");
+        Javac.compile(project.resolve("processor-src"), processorDir, "proc.GenProcessor", PROCESSOR);
+        Path src = project.resolve("src");
+        Path classes = project.resolve("classes");
+        Files.createDirectories(src.resolve("p"));
+        Files.writeString(src.resolve("p/Gen.java"), "package p; public @interface Gen { }");
+        Files.writeString(
+                src.resolve("p/View.java"),
+                "package p; @Gen public class View { static String s() { return ViewGenerated.hello(); } }");
+        DevConfig config = DevConfig.builder()
+                .mainClass("p.View")
+                .classesDir(classes)
+                .sourceDirs(List.of(src))
+                .compilerArgs(List.of(
+                        "-proc:full", "-processorpath", processorDir.toString(), "-processor", "proc.GenProcessor"))
+                .sessionDir(Files.createDirectories(project.resolve("session")))
+                .build();
+        DevSession session = new DevSession(config, new PrintStream(new ByteArrayOutputStream()));
+
+        session.onSourcesChanged(List.of(
+                new FileChange(src, Path.of("p/Gen.java"), FileChange.Kind.MODIFIED),
+                new FileChange(src, Path.of("p/View.java"), FileChange.Kind.MODIFIED)));
+
+        String status = Files.readString(project.resolve("session").resolve(SessionLayout.STATUS_FILE));
+        assertTrue(status.startsWith("OK"), status);
+        assertTrue(Files.exists(classes.resolve("p/ViewGenerated.class")));
+        try (Stream<Path> files = Files.walk(classes)) {
+            // a .java file there counts as a changed resource: the agent would restart on every save
+            assertEquals(
+                    List.of(), files.filter(f -> f.toString().endsWith(".java")).toList());
+        }
+    }
+}
