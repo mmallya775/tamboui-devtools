@@ -269,10 +269,25 @@ final class IncrementalBuild {
                 .map(dir -> dir.relativize(source));
     }
 
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
     /** The module a source belongs to; the app module for sources outside every module. */
     private DevConfig.Module moduleOf(Path source) {
         for (DevConfig.Module module : config.modules) {
             if (module.sourceDirs().stream().anyMatch(source::startsWith)) {
+                return module;
+            }
+        }
+        // The same directories through another path (a symbolic link, such as macOS's /var).
+        Path real = real(source);
+        for (DevConfig.Module module : config.modules) {
+            if (module.sourceDirs().stream().map(IncrementalBuild::real).anyMatch(real::startsWith)) {
                 return module;
             }
         }

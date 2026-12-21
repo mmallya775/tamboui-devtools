@@ -142,7 +142,11 @@ final class SourceCompiler {
                 Location location, String className, JavaFileObject.Kind kind, FileObject sibling) throws IOException {
             if (kind == JavaFileObject.Kind.CLASS && sibling != null) {
                 try {
-                    Path source = fileManager.asPath(sibling).toAbsolutePath().normalize();
+                    // The URI keeps the path the source was given by; asPath resolves symbolic
+                    // links (macOS: /var → /private/var), so it wouldn't match the watched roots.
+                    Path source = "file".equals(sibling.toUri().getScheme())
+                            ? Path.of(sibling.toUri())
+                            : fileManager.asPath(sibling).toAbsolutePath().normalize();
                     outputs.computeIfAbsent(source, k -> new LinkedHashSet<>()).add(className.replace('.', '/'));
                 } catch (UnsupportedOperationException | IllegalArgumentException e) {
                     // not a file on disk

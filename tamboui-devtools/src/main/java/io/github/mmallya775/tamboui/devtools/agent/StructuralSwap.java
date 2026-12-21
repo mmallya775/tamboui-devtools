@@ -67,8 +67,7 @@ final class StructuralSwap implements ClassFileTransformer {
      *                    can't be linked to the methods the swap moved
      */
     StructuralSwap(List<Path> classesDirs, AgentLogger log, Consumer<String> restart) {
-        this.classesDirs =
-                classesDirs.stream().map(p -> p.toAbsolutePath().normalize()).toList();
+        this.classesDirs = classesDirs.stream().map(StructuralSwap::real).toList();
         this.log = log;
         this.restart = restart;
     }
@@ -129,10 +128,22 @@ final class StructuralSwap implements ClassFileTransformer {
 
     private Optional<Path> classesDir(String location) {
         try {
-            Path path = Path.of(URI.create(location)).toAbsolutePath().normalize();
+            Path path = real(Path.of(URI.create(location)));
             return classesDirs.contains(path) ? Optional.of(path) : Optional.empty();
         } catch (RuntimeException e) {
             return Optional.empty();
+        }
+    }
+
+    /**
+     * The path with symbolic links resolved: the JVM may report a class's location through another
+     * path than the configured one (macOS: /var is a link to /private/var).
+     */
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return path.toAbsolutePath().normalize();
         }
     }
 
