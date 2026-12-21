@@ -408,6 +408,49 @@ class StructuralSwapIT {
     }
 
     @Test
+    void anonymousClassMovedToAnotherMethodRestarts() throws Exception {
+        // javac numbers anonymous classes in source order: after moving a method, View$1 is the class
+        // that used to be View$2, and objects created earlier would run the other class's code.
+        String a = "public Supplier<String> a() { return new Supplier<String>() { public String get() { return \"a\"; }"
+                + " }; }\n";
+        String b = "public Supplier<String> b() { return new Supplier<String>() { public String get() { return \"b\"; }"
+                + " }; }\n";
+        String render = "public String render() { return a().get() + b().get() + \" vN\"; }\n";
+        start(
+                view(HANDLER + a + b + render.replace("vN", "v1"))
+                        .replace("import java.util.*;", "import java.util.*;\nimport java.util.function.*;"),
+                "ab v1 | h");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER + b + a + render.replace("vN", "v2"))
+                        .replace("import java.util.*;", "import java.util.*;\nimport java.util.function.*;"));
+        expectRestart("now declared in");
+    }
+
+    @Test
+    void reorderedAnonymousClassesOfOneMethodRestart() throws Exception {
+        String both = """
+            public List<Supplier<String>> both() {
+                return List.of(new Supplier<String>() { public String get() { return "a"; } },
+                        new Supplier<String>() { public String get() { return "b"; } });
+            }
+            """;
+        String render = "public String render() { return both().get(0).get() + both().get(1).get() + \" vN\"; }\n";
+        String imports = "import java.util.*;\nimport java.util.function.*;";
+        start(view(HANDLER + both + render.replace("vN", "v1")).replace("import java.util.*;", imports), "ab v1 | h");
+        String swapped =
+                both.replace("\"a\"", "\"x\"").replace("\"b\"", "\"a\"").replace("\"x\"", "\"b\"");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER + swapped + render.replace("vN", "v2")).replace("import java.util.*;", imports));
+        expectRestart("can't tell");
+    }
+
+    @Test
     void protectedMemberOfAnotherPackageInANewHelperRestarts() throws Exception {
         // The companion isn't a subclass, so it can't reach AbstractList.modCount.
         String list = "public int size() { return 0; } public String get(int i) { return null; }";

@@ -259,6 +259,23 @@ class SwapPlannerTest {
     }
 
     @Test
+    void anonymousClassesKeepWhereTheyAreDeclared() throws Exception {
+        String a = "Runnable a() { return new Runnable() { public void run() { System.out.println(1); } }; }";
+        String b = "Runnable b() { return new Runnable() { public void run() { System.out.println(2); } }; }";
+        Path one = tmp.resolve("one");
+        Path two = tmp.resolve("two");
+        Javac.compile(
+                one.resolve("src"), one.resolve("out"), "app.View", "package app; public class View { " + a + b + " }");
+        Javac.compile(
+                two.resolve("src"), two.resolve("out"), "app.View", "package app; public class View { " + b + a + " }");
+        byte[] v1 = Files.readAllBytes(one.resolve("out/app/View$1.class"));
+        byte[] v2 = Files.readAllBytes(two.resolve("out/app/View$1.class"));
+        Refusal r = assertThrows(Refusal.class, () -> analyze(v1, v2));
+        assertTrue(r.getMessage().contains("now declared in"), r.getMessage());
+        assertFalse(r.enhancedRedefinitionHelps());
+    }
+
+    @Test
     void movedCodeCannotCallSuper() throws Exception {
         byte[] v1 = compile("public class View { String r() { return \"\"; } }");
         byte[] v2 = compile(

@@ -46,6 +46,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 
@@ -251,6 +252,14 @@ final class SwapPlanner {
         } else {
             jvm.methods().stream().filter(SwapPlanner::isLambda).forEach(m -> used.add(name(m)));
         }
+        String declaredIn = enclosingMethod(last);
+        if (!Objects.equals(declaredIn, enclosingMethod(next))) {
+            // javac numbers anonymous and local classes in source order, so a class file name can stand
+            // for another class after an edit; objects created earlier would run the other one's code.
+            throw new Refusal(
+                    host.replace('/', '.') + " is now declared in " + enclosingMethod(next) + ", was " + declaredIn,
+                    false);
+        }
         Map<String, String> lastRenames = history.renames() != null ? history.renames() : Map.of();
         Map<String, String> renames = pairLambdas(host, last, lastRenames, next, used);
         if (!staticInitializer(last, host, lastRenames).equals(staticInitializer(next, host, renames))) {
@@ -357,6 +366,32 @@ final class SwapPlanner {
             throw new Refusal("serializable lambdas changed");
         }
         return new Analysis(host, next, renames, moved, kept, keptFields, dropped, Set.copyOf(used), jvmFlags);
+    }
+
+    /**
+     * Where an anonymous or local class is declared ({@code EnclosingMethod} attribute): class, method
+     * and descriptor, or null for other classes.
+     */
+    static String enclosingMethod(ClassModel c) {
+        return c.findAttribute(Attributes.enclosingMethod())
+                .map(e -> e.enclosingClass().asInternalName()
+                        + e.enclosingMethodName()
+                                .map(n -> "." + n.stringValue())
+                                .orElse("")
+                        + e.enclosingMethodType().map(t -> t.stringValue()).orElse(""))
+                .orElse(null);
+    }
+
+    /** Whether two versions of a class have the same code, apart from line numbers and lambda numbering. */
+    static boolean sameCode(ClassModel a, ClassModel b) {
+        return code(a).equals(code(b));
+    }
+
+    private static Map<String, String> code(ClassModel c) {
+        String host = c.thisClass().asInternalName();
+        Map<String, String> code = new HashMap<>();
+        c.methods().forEach(m -> code.put(name(m) + m.methodType().stringValue(), canonical(m, host)));
+        return code;
     }
 
     private static boolean isConstant(FieldModel f) {

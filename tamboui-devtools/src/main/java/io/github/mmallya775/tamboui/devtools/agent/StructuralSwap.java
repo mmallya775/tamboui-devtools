@@ -6,8 +6,10 @@ import io.github.mmallya775.tamboui.devtools.agent.SwapPlanner.History;
 import io.github.mmallya775.tamboui.devtools.agent.SwapPlanner.MovedIndex;
 import io.github.mmallya775.tamboui.devtools.agent.SwapPlanner.MovedMethod;
 import io.github.mmallya775.tamboui.devtools.agent.SwapPlanner.Refusal;
+import java.io.IOException;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
+import java.lang.classfile.ClassModel;
 import java.lang.instrument.ClassDefinition;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.invoke.MethodHandle;
@@ -27,6 +29,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * Lets the agent hot-swap changes that add or remove lambdas and private helper methods, or add
@@ -155,6 +158,7 @@ final class StructuralSwap implements ClassFileTransformer {
                 continue;
             }
             Analysis a = SwapPlanner.analyze(h, e.getValue());
+            checkAnonymousIdentity(e.getKey(), h, e.getValue());
             analyses.put(e.getKey(), a);
             if (a.moved().isEmpty()) {
                 nextMoved.remove(a.host());
@@ -232,6 +236,60 @@ final class StructuralSwap implements ClassFileTransformer {
         };
         return new Batch(
                 definitions, commit, () -> {}, List.of("redefined as compiled, without keeping the class shape"));
+    }
+
+    /**
+     * An anonymous class whose code changed may have swapped numbers with another anonymous class of
+     * the same method (the two reordered), which nothing in the class file tells apart. Objects created
+     * earlier would then run the other class's code, so that takes a restart.
+     */
+    private void checkAnonymousIdentity(Class<?> c, History h, byte[] next) {
+        String name = c.getName();
+        int dollar = name.lastIndexOf('$');
+        if (dollar < 0 || !name.substring(dollar + 1).chars().allMatch(Character::isDigit)) {
+            return;
+        }
+        ClassFile cf = ClassFile.of();
+        ClassModel model = cf.parse(next);
+        String declaredIn = SwapPlanner.enclosingMethod(model);
+        if (declaredIn == null || SwapPlanner.sameCode(cf.parse(h.lastBytes()), model)) {
+            return;
+        }
+        String outer = name.substring(name.lastIndexOf('.') + 1, dollar + 1);
+        Path dir = classFileDir(c);
+        if (dir == null) {
+            throw new Refusal(name + " changed, and its siblings can't be found", false);
+        }
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : (Iterable<Path>) files::iterator) {
+                String f = file.getFileName().toString();
+                if (!f.startsWith(outer)
+                        || !f.endsWith(".class")
+                        || f.equals(name.substring(name.lastIndexOf('.') + 1) + ".class")
+                        || !f.substring(outer.length(), f.length() - ".class".length())
+                                .chars()
+                                .allMatch(Character::isDigit)) {
+                    continue;
+                }
+                if (declaredIn.equals(SwapPlanner.enclosingMethod(cf.parse(Files.readAllBytes(file))))) {
+                    throw new Refusal("anonymous classes of " + declaredIn + " changed; can't tell them apart", false);
+                }
+            }
+        } catch (IOException | IllegalArgumentException e) {
+            throw new Refusal("cannot compare " + name + " with the other anonymous classes: " + e, false);
+        }
+    }
+
+    /** The directory holding the class file of {@code c}, or null. */
+    private Path classFileDir(Class<?> c) {
+        CodeSource source = c.getProtectionDomain().getCodeSource();
+        if (source == null || source.getLocation() == null) {
+            return null;
+        }
+        Optional<Path> root = locations.computeIfAbsent(source.getLocation().toString(), this::classesDir);
+        String pkg = c.getPackageName();
+        return root.map(r -> pkg.isEmpty() ? r : r.resolve(pkg.replace('.', '/')))
+                .orElse(null);
     }
 
     /** Rewritten code calls {@link HotSwapLinker}, so the class must be able to see and read it. */
