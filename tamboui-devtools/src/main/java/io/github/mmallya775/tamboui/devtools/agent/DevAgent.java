@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -27,6 +28,9 @@ public final class DevAgent {
 
     private static final AtomicBoolean STARTED = new AtomicBoolean();
     private static final AtomicBoolean RESTARTING = new AtomicBoolean();
+
+    /** How long the app may take to shut down once the supervisor is gone (it waits as long itself). */
+    private static final long EXIT_MAX_MILLIS = 3_000;
 
     private static AgentConfig config;
     private static AgentLogger log = message -> {};
@@ -132,15 +136,42 @@ public final class DevAgent {
     private static void exitWithSupervisor() {
         // Set up on its own thread: loading the process API in premain would delay every start.
         Thread thread = new Thread(
-                () -> ProcessHandle.current()
-                        .parent()
-                        .ifPresent(supervisor -> supervisor.onExit().thenRun(() -> {
-                            log.info("supervisor exited, stopping the app");
-                            System.exit(1);
-                        })),
+                () -> supervisor()
+                        .ifPresentOrElse(
+                                process -> process.onExit().thenRun(DevAgent::supervisorExited),
+                                DevAgent::supervisorExited),
                 "tamboui-dev-parent-watch");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /**
+     * The supervisor's process, or empty if it is gone. Not simply the parent: when the supervisor
+     * dies while this JVM boots, the parent is already another process, one that never exits.
+     */
+    private static Optional<ProcessHandle> supervisor() {
+        return config.supervisorPid() > 0
+                ? ProcessHandle.of(config.supervisorPid())
+                : ProcessHandle.current().parent();
+    }
+
+    private static void supervisorExited() {
+        log.info("supervisor exited, stopping the app");
+        // The supervisor would have killed an app that hangs in a shutdown hook.
+        Thread halt = new Thread(
+                () -> {
+                    try {
+                        Thread.sleep(EXIT_MAX_MILLIS);
+                    } catch (InterruptedException ignored) {
+                        // end now
+                    }
+                    log.info("the app hangs in shutdown, ending it");
+                    Runtime.getRuntime().halt(1);
+                },
+                "tamboui-dev-halt");
+        halt.setDaemon(true);
+        halt.start();
+        System.exit(1);
     }
 
     static void runnerStarted(Object runner) {

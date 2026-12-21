@@ -364,6 +364,9 @@ public final class DevSession {
         p.setProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, Boolean.toString(config.restartOnResourceChange));
         p.setProperty(SessionLayout.KEY_OVERLAY, Boolean.toString(config.overlay));
         p.setProperty(SessionLayout.KEY_RESTORE_STATE, Boolean.toString(config.restoreState));
+        p.setProperty(
+                SessionLayout.KEY_SUPERVISOR_PID,
+                Long.toString(ProcessHandle.current().pid()));
         try (var out = Files.newOutputStream(config.sessionDir.resolve(SessionLayout.CONFIG_FILE))) {
             p.store(out, "TamboUI dev session");
         }
