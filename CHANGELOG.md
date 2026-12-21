@@ -58,6 +58,12 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 
 ### Fixed
 
+- Hot swap kept the old values when a static initializer changed (an edited `static final`
+  list or style, enum constants, a new case in a switch on an enum): it now restarts.
+- Reordering anonymous classes could make an existing object run another class's code; it now
+  restarts.
+- An inner class first used by a lambda added in a hot swap could fail with
+  `NoSuchMethodError`.
 - Removing a constant declared before other fields restarted the app instead of hot-swapping it.
 - A record the app had replaced in a list or map (`tasks.set(i, task.toggled())`) came back with
   its old value after a restart.

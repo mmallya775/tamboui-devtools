@@ -18,6 +18,7 @@ directory (`target/tamboui-dev`).
 mvn install                         # build, all tests and the plugin's invoker ITs, install to ~/.m2 (~20 s)
 mvn install -Dinvoker.skip          #   the same without the invoker ITs
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
+mvn test -pl tamboui-devtools -Dtest=SwapFuzzIT -Dswapfuzz.cases=2000   # long hot-swap fuzz run
 mvn verify -pl tamboui-devtools-maven-plugin -Dinvoker.test=multi-module   # one invoker IT
 python3 tools/run_tty_tests.py      # all real-terminal tests (needs: pip install pyte, mvn install)
 python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state, gradle
@@ -299,10 +300,16 @@ most common edits to render code do exactly that: javac compiles each lambda to 
   (line numbers ignored) and renamed to their JVM names, so javac renumbering can't make an old
   lambda object run another lambda's body. Ambiguous ones get fresh names: old objects keep the
   old code.
+- Always refused, even where enhanced redefinition exists: a changed static initializer (with the
+  methods and lambdas of the class it uses; the JVM never runs it again), and anonymous or local
+  classes that may have swapped numbers (their `EnclosingMethod` changed, or a changed one shares
+  its method with another).
 
 Tests: `SwapPlannerTest` (class-file level) and `StructuralSwapIT` (real JVMs, every accepted and
-some refused changes). On a JetBrains Runtime, refused changes are redefined as compiled instead,
-since the supervisor enables `-XX:+AllowEnhancedClassRedefinition` there.
+some refused changes), and `SwapFuzzIT`: generated apps and edits, every swapped version compared
+with the same version run fresh (`-Dswapfuzz.cases=2000` for a long run; failures are minimized
+into `target/swap-fuzz`). On a JetBrains Runtime, other refused changes are redefined as compiled
+instead, since the supervisor enables `-XX:+AllowEnhancedClassRedefinition` there.
 
 ## Adding a configuration option
 
