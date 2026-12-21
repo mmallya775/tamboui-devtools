@@ -114,6 +114,8 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 - The app no longer holds the previous run's saved state in memory after restoring it (about three
   times the size of the app's own state), and an app that calls `TuiRunner.run` many times no longer
   keeps every closed screen alive: the state of the first 16 calls is kept across restarts.
+- An error thrown by an app collection while its state was captured shifted the saved state of later
+  `TuiRunner.run` calls to the wrong call.
 - A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
 
 ### Security
