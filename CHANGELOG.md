@@ -123,6 +123,10 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   frame after a hot swap; the agent now stops at 1,024 frames, the JVM's own default.
 - An app that loads plugins or scripts from ever new places no longer leaves an entry for each in
   the agent, and a standby JVM that died no longer leaves its log in the session directory.
+- Hot swaps of a class that got a lambda or private helper since the app started leave less memory
+  behind: replaced versions of the added methods are unloaded.
+- When the JVM runs out of metaspace, or of room in a class's constant pool, after very many hot
+  swaps, the app restarts instead of silently keeping the old code.
 
 ### Security
 
