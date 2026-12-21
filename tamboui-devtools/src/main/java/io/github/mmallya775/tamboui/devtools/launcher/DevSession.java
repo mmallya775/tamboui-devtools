@@ -22,6 +22,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The dev-mode supervisor.
@@ -51,6 +52,10 @@ public final class DevSession {
     private StandbyJvm standby;
     private volatile List<String> lastCommand;
     private boolean resourcesChanged;
+    /** Held while starting the app and recording it in {@link #process}. */
+    private final Object launching = new Object();
+    /** This JVM is being stopped: no app may be started any more. */
+    private volatile boolean closing;
 
     /**
      * @param config  session configuration
@@ -104,7 +109,7 @@ public final class DevSession {
 
     private int runLocked() throws IOException, InterruptedException {
         Path agentJar = AgentJarLocator.locate(config.sessionDir);
-        Thread killChild = new Thread(this::destroyChild, "tamboui-dev-shutdown");
+        Thread killChild = new Thread(this::shutDown, "tamboui-dev-shutdown");
         Runtime.getRuntime().addShutdownHook(killChild);
 
         List<Path> watched = new ArrayList<>();
@@ -148,6 +153,9 @@ public final class DevSession {
                 // after the app exits) keeps a fix saved right as the app crashed from being lost.
                 relaunch.drainPermits();
                 exitCode = launch(agentJar);
+                while (closing) {
+                    relaunch.acquire(); // the JVM is about to end; a restart or message now would outlive it
+                }
                 // No agent listens there any more; a poke must not reach whatever takes the port next.
                 Files.deleteIfExists(config.sessionDir.resolve(SessionLayout.AGENT_PORT_FILE));
                 if (Files.exists(restartMarker())) {
@@ -187,14 +195,22 @@ public final class DevSession {
 
         appRunning = true;
         try {
-            Process started = standby != null ? standby.take(lastRunChangedSettings()) : null;
-            if (started != null) {
-                log.info("app started (pid " + started.pid() + ") in the standby JVM");
-            } else {
-                started = processBuilder(command).inheritIO().start();
-                log.info("app started (pid " + started.pid() + ")");
+            Process started;
+            synchronized (launching) {
+                if (closing) {
+                    return 1;
+                }
+                started = standby != null ? standby.take(lastRunChangedSettings()) : null;
+                if (started != null) {
+                    log.info("app started (pid " + started.pid() + ") in the standby JVM");
+                } else if (closing) {
+                    return 1; // stopped while the standby was asked
+                } else {
+                    started = processBuilder(command).inheritIO().start();
+                    log.info("app started (pid " + started.pid() + ")");
+                }
+                process = started;
             }
-            process = started;
             lastCommand = command;
             if (standby != null) {
                 standby.prepare(command, this::processBuilder, started.pid());
@@ -509,20 +525,26 @@ public final class DevSession {
         return config.sessionDir.resolve(SessionLayout.RESTART_MARKER);
     }
 
-    private void destroyChild() {
+    /** Stops the app and the standby JVM when this JVM is being stopped, and keeps them stopped. */
+    void shutDown() {
+        closing = true;
         if (standby != null) {
-            standby.close();
+            standby.close(); // also ends a launch waiting for the standby
         }
-        Process p = process;
-        if (p != null && p.isAlive()) {
-            p.destroy(); // SIGTERM: lets TamboUI's shutdown hook restore the terminal
-            try {
-                if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
-                    p.destroyForcibly();
-                }
-            } catch (InterruptedException e) {
-                p.destroyForcibly();
+        Process p;
+        synchronized (launching) {
+            p = process;
+        }
+        if (p == null) {
+            return;
+        }
+        p.destroy(); // SIGTERM: lets TamboUI's shutdown hook restore the terminal
+        try {
+            if (!p.waitFor(3, TimeUnit.SECONDS)) {
+                p.destroyForcibly().waitFor(1, TimeUnit.SECONDS);
             }
+        } catch (InterruptedException e) {
+            p.destroyForcibly();
         }
     }
 
