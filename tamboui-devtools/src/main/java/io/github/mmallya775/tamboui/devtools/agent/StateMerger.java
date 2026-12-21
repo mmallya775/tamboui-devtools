@@ -3,6 +3,7 @@ package io.github.mmallya775.tamboui.devtools.agent;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.EnumValue;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Kind;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Node;
+import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.PrimitiveItems;
 import io.github.mmallya775.tamboui.devtools.agent.StateSnapshot.Ref;
 import java.io.ByteArrayInputStream;
 import java.io.ObjectInputFilter;
@@ -355,6 +356,9 @@ final class StateMerger {
                     }
                 }
                 case LIST, ARRAY, ATOMIC, OPTIONAL, SET -> {
+                    if (c.items instanceof PrimitiveItems) {
+                        continue; // no objects below
+                    }
                     if (unordered(c)) {
                         for (int[] m : matchByContent(c, other, o, 1, memo)) {
                             work.add(new Object[] {c.items.get(m[0]), o.items.get(m[1])});
@@ -635,6 +639,14 @@ final class StateMerger {
                         return KEEP;
                     }
                     case ARRAY -> {
+                        if (c.items.size() == l.items.size() && l.items instanceof PrimitiveItems values) {
+                            objectFor.put(l.id, target);
+                            actions.add(() -> {
+                                values.copyInto(target);
+                                applied++;
+                            });
+                            return KEEP;
+                        }
                         if (c.items.size() == l.items.size()) {
                             List<Object> items = mergedItems(c, l, b);
                             Class<?> component = target.getClass().getComponentType();
@@ -867,6 +879,9 @@ final class StateMerger {
     }
 
     private static boolean equalItems(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Map<Long, Boolean> memo) {
+        if (x.items instanceof PrimitiveItems p && y.items instanceof PrimitiveItems q) {
+            return p.sameValues(q);
+        }
         for (int i = 0; i < x.items.size(); i++) {
             if (!equal(sa, x.items.get(i), sb, y.items.get(i), memo)) {
                 return false;
@@ -1061,6 +1076,9 @@ final class StateMerger {
     }
 
     private boolean itemsRestorable(Node n) {
+        if (n.items instanceof PrimitiveItems) {
+            return true;
+        }
         for (Object item : n.items) {
             if (!restorable(item)) {
                 return false;
@@ -1347,6 +1365,9 @@ final class StateMerger {
     }
 
     private Object materializeArray(Node n) throws Exception {
+        if (n.items instanceof PrimitiveItems values) {
+            return register(n, values.toPrimitiveArray());
+        }
         Class<?> type = load(n.type);
         Class<?> component = type.getComponentType();
         Object array = register(n, Array.newInstance(component, n.items.size()));

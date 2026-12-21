@@ -272,11 +272,11 @@ the clock) differ each run and are not overwritten.
   `TreeSet` or `PriorityQueue` with its own comparator, and instances of anonymous or local
   classes (javac numbers them, so after an edit the name may stand for another class), are only
   updated if the new run already has them.
-- A state that takes longer than 250 ms to capture *(unreleased)*, or has more than 250,000
-  objects. Capturing happens before the first frame and again on the way out, so a huge state
-  (millions of list elements, a big array) would slow every restart. It is then not kept at all,
-  and `dev.log` says "app state not kept across restarts: capturing the state took more than the
-  time budget …". Mark fields holding large data `transient` to leave them out.
+- A state that takes longer than 250 ms to capture *(unreleased)*, has more than 250,000 objects, or
+  holds more than 4 million values in primitive arrays *(unreleased)*. Capturing happens before the
+  first frame and again on the way out, so a huge state (millions of list elements, a big array)
+  would slow every restart. It is then not kept at all, and `dev.log` says "app state not kept
+  across restarts: …" with the reason. Mark fields holding large data `transient` to leave them out.
 - The state of `TuiRunner.run` calls after the 16th *(unreleased)*, in an app that calls it again
   and again (a menu loop, dialogs with their own runner).
 

@@ -3,11 +3,15 @@ package io.github.mmallya775.tamboui.devtools.agent;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
 
 /**
  * A copy of an object graph that does not depend on the classes it was taken from: every object
@@ -64,7 +68,9 @@ final class StateSnapshot {
         int origin = -1;
 
         final Map<String, Object> fields = new LinkedHashMap<>();
-        final List<Object> items = new ArrayList<>();
+        /** The items of a collection or array; a {@link PrimitiveItems} for a primitive array. */
+        List<Object> items = new ArrayList<>();
+
         byte[] bytes;
 
         Node(int id, Kind kind, String type) {
@@ -77,6 +83,69 @@ final class StateSnapshot {
         public String toString() {
             return kind + " " + type + "#" + id;
         }
+    }
+
+    /**
+     * The values of a primitive array, seen as a list. They are kept in an array of the same type:
+     * boxed, they would take many times the memory for as long as the app runs.
+     */
+    static final class PrimitiveItems extends AbstractList<Object> implements RandomAccess {
+        private final Object array;
+
+        private PrimitiveItems(Object array) {
+            this.array = array;
+        }
+
+        /** A copy of the values of a primitive array. */
+        static PrimitiveItems copyOf(Object array) {
+            return new PrimitiveItems(copy(array, Array.getLength(array)));
+        }
+
+        private static Object copy(Object array, int length) {
+            Object copy = Array.newInstance(array.getClass().getComponentType(), length);
+            System.arraycopy(array, 0, copy, 0, Math.min(length, Array.getLength(array)));
+            return copy;
+        }
+
+        @Override
+        public Object get(int index) {
+            return Array.get(array, index);
+        }
+
+        @Override
+        public int size() {
+            return Array.getLength(array);
+        }
+
+        /** Whether both hold the same values, as if compared one by one with {@code equals}. */
+        boolean sameValues(PrimitiveItems other) {
+            return Arrays.deepEquals(new Object[] {array}, new Object[] {other.array});
+        }
+
+        /** A new array with these values. */
+        Object toPrimitiveArray() {
+            return copy(array, size());
+        }
+
+        /** Writes the values into an array of the same type and length. */
+        void copyInto(Object target) {
+            System.arraycopy(array, 0, target, 0, size());
+        }
+    }
+
+    /** The component type of a primitive array class name such as {@code [I}, or null. */
+    private static Class<?> primitiveComponent(String arrayType) {
+        return switch (arrayType) {
+            case "[Z" -> boolean.class;
+            case "[B" -> byte.class;
+            case "[C" -> char.class;
+            case "[S" -> short.class;
+            case "[I" -> int.class;
+            case "[J" -> long.class;
+            case "[F" -> float.class;
+            case "[D" -> double.class;
+            default -> null;
+        };
     }
 
     final List<Node> nodes = new ArrayList<>();
@@ -154,8 +223,13 @@ final class StateSnapshot {
                 n.fields.put(readString(in), readValue(in));
             }
             int items = in.readInt();
-            for (int f = 0; f < items; f++) {
-                n.items.add(readValue(in));
+            Class<?> component = n.kind == Kind.ARRAY ? primitiveComponent(n.type) : null;
+            if (component != null) {
+                n.items = readPrimitives(in, component, items);
+            } else {
+                for (int f = 0; f < items; f++) {
+                    n.items.add(readValue(in));
+                }
             }
             int len = in.readInt();
             if (len >= 0) {
@@ -168,10 +242,33 @@ final class StateSnapshot {
         }
         for (Node n : s.nodes) {
             checkRefs(s, n.fields.values());
-            checkRefs(s, n.items);
+            if (!(n.items instanceof PrimitiveItems)) {
+                checkRefs(s, n.items);
+            }
         }
         checkRefs(s, s.roots);
         return s;
+    }
+
+    /** The array grows with the values read: a damaged length must not allocate gigabytes. */
+    private static PrimitiveItems readPrimitives(DataInputStream in, Class<?> component, int length)
+            throws IOException {
+        if (length < 0) {
+            throw new IOException("corrupt snapshot: array length " + length);
+        }
+        Object array = Array.newInstance(component, Math.min(length, 1 << 12));
+        for (int i = 0; i < length; i++) {
+            int capacity = Array.getLength(array);
+            if (i == capacity) {
+                array = PrimitiveItems.copy(array, (int) Math.min(length, 2L * capacity));
+            }
+            Object value = readValue(in);
+            if (!StateMerger.assignable(component, value)) {
+                throw new IOException("corrupt snapshot: " + component + " array with another value");
+            }
+            Array.set(array, i, value);
+        }
+        return new PrimitiveItems(array);
     }
 
     private static void checkRefs(StateSnapshot s, Iterable<Object> values) throws IOException {

@@ -116,6 +116,10 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   keeps every closed screen alive: the state of the first 16 calls is kept across restarts.
 - An error thrown by an app collection while its state was captured shifted the saved state of later
   `TuiRunner.run` calls to the wrong call.
+- Primitive arrays in the app's state are no longer boxed for the restore: a 1 MB `byte[]` took 21 MB
+  of the app's heap while it ran, now 1 MB. States with more than 4 million values in primitive
+  arrays are not kept.
+- An `IllegalStateException` of an app collection no longer drops the whole state as "too large".
 - A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
 - A fix saved while the error screen was being drawn could end the app with a
   `NullPointerException`.
