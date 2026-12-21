@@ -308,9 +308,13 @@ most common edits to render code do exactly that: javac compiles each lambda to 
   lambda object run another lambda's body. Ambiguous ones get fresh names: old objects keep the
   old code.
 - Always refused, even where enhanced redefinition exists: a changed static initializer (with the
-  methods and lambdas of the class it uses; the JVM never runs it again), and anonymous or local
-  classes that may have swapped numbers (their `EnclosingMethod` changed, or a changed one shares
-  its method with another).
+  methods and lambdas of the class it uses; the JVM never runs it again); changed instance
+  initialization (every constructor, so field initializers and initializer blocks, with the
+  methods and lambdas of the class they use, except lambdas stored straight into a field: objects
+  that exist were built by the old code); and anonymous or local classes that may have swapped
+  numbers (their `EnclosingMethod` changed, or a changed one shares its method with another).
+  Code is compared without line numbers, debug labels, constant pool positions and javac's lambda
+  numbers, so code that only moved isn't a change.
 
 Tests: `SwapPlannerTest` (class-file level) and `StructuralSwapIT` (real JVMs, every accepted and
 some refused changes), and `SwapFuzzIT`: generated apps and edits, every swapped version compared

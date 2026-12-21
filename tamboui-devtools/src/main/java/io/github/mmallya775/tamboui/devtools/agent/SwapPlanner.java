@@ -40,6 +40,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -362,6 +363,11 @@ final class SwapPlanner {
             }
         });
 
+        if (!instanceInitializer(last, host, lastRenames).equals(instanceInitializer(next, host, renames))) {
+            // Objects that exist (a view created at startup) keep what the old code gave their fields,
+            // so the edit wouldn't show; a restart, with the state kept, builds them again.
+            throw new Refusal("constructor or field initializer changed in " + host.replace('/', '.'), false);
+        }
         boolean lambdasMoved = moved.keySet().stream().anyMatch(m -> m.name().startsWith("lambda$"));
         boolean renamed = renames.entrySet().stream().anyMatch(e -> !e.getKey().equals(e.getValue()));
         if ((lambdasMoved || renamed) && next.methods().stream().anyMatch(m -> name(m).equals("$deserializeLambda$"))) {
@@ -508,10 +514,37 @@ final class SwapPlanner {
      * are not followed.
      */
     private static String staticInitializer(ClassModel c, String host, Map<String, String> renames) {
+        return initialization(c, host, renames, List.of("<clinit>()V"), false);
+    }
+
+    /**
+     * The code that builds an instance: every constructor (javac compiles field initializers and
+     * initializer blocks into each one) and, transitively, the methods and lambdas of the class they
+     * use, as for the static initializer. A lambda or method reference stored straight into a field
+     * is not followed: it runs later, and then a hot swap gives existing objects its new body.
+     */
+    private static String instanceInitializer(ClassModel c, String host, Map<String, String> renames) {
+        List<String> constructors = c.methods().stream()
+                .filter(m -> name(m).equals("<init>"))
+                .map(m -> name(m) + m.methodType().stringValue())
+                .sorted()
+                .toList();
+        return initialization(c, host, renames, constructors, true);
+    }
+
+    /**
+     * The canonical code of {@code roots} and of every method of the class they call or make method
+     * handles of, transitively.
+     *
+     * @param skipStoredLambdas whether lambda factories whose result goes straight into a field are
+     *                          not followed
+     */
+    private static String initialization(
+            ClassModel c, String host, Map<String, String> renames, List<String> roots, boolean skipStoredLambdas) {
         Map<String, MethodModel> byId = new HashMap<>();
         c.methods().forEach(m -> byId.put(name(m) + m.methodType().stringValue(), m));
         UnaryOperator<String> jvmName = n -> renames.getOrDefault(n, n);
-        ArrayDeque<String> todo = new ArrayDeque<>(List.of("<clinit>()V"));
+        ArrayDeque<String> todo = new ArrayDeque<>(roots);
         Set<String> seen = new HashSet<>();
         StringBuilder s = new StringBuilder();
         while (!todo.isEmpty()) {
@@ -524,12 +557,23 @@ final class SwapPlanner {
                     .append(m.methodType().stringValue())
                     .append(m.flags().has(AccessFlag.STATIC) ? " static\n" : "\n")
                     .append(canonical(m, host, jvmName));
+            List<Instruction> code = new ArrayList<>();
             for (CodeElement e : m.code().get()) {
-                switch (e) {
+                if (e instanceof Instruction i) {
+                    code.add(i);
+                }
+            }
+            for (int at = 0; at < code.size(); at++) {
+                switch (code.get(at)) {
                     case InvokeInstruction i
                     when i.owner().asInternalName().equals(host) ->
                         todo.add(i.name().stringValue() + i.type().stringValue());
                     case InvokeDynamicInstruction d -> {
+                        if (skipStoredLambdas
+                                && at + 1 < code.size()
+                                && code.get(at + 1).opcode() == Opcode.PUTFIELD) {
+                            continue;
+                        }
                         for (ConstantDesc arg : d.bootstrapArgs()) {
                             if (arg instanceof DirectMethodHandleDesc h
                                     && internalName(h.owner()).equals(host)) {
@@ -548,8 +592,8 @@ final class SwapPlanner {
     }
 
     /**
-     * The code of a method, without line numbers and with lambda method names left out, so a lambda
-     * that only moved or got renumbered compares equal.
+     * The code of a method, without line numbers, other debug information, constant pool positions and
+     * lambda method names, so a lambda that only moved or got renumbered compares equal.
      */
     static String canonical(MethodModel m, String host) {
         return canonical(m, host, null);
@@ -560,10 +604,31 @@ final class SwapPlanner {
         if (m.code().isEmpty()) {
             return "";
         }
+        // Only labels the code jumps to count: debug information (-g) adds others.
+        Set<Label> used = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (CodeElement e : m.code().get()) {
+            switch (e) {
+                case BranchInstruction b -> used.add(b.target());
+                case TableSwitchInstruction t -> {
+                    used.add(t.defaultTarget());
+                    t.cases().forEach(c -> used.add(c.target()));
+                }
+                case LookupSwitchInstruction t -> {
+                    used.add(t.defaultTarget());
+                    t.cases().forEach(c -> used.add(c.target()));
+                }
+                case ExceptionCatch c -> used.addAll(List.of(c.tryStart(), c.tryEnd(), c.handler()));
+                default -> {}
+            }
+        }
         StringBuilder s = new StringBuilder();
         Map<Label, Integer> labels = new IdentityHashMap<>();
         for (CodeElement e : m.code().get()) {
             switch (e) {
+                case LabelTarget t
+                when !used.contains(t.label()) -> {
+                    continue;
+                }
                 case LabelTarget t -> s.append('L').append(labels.computeIfAbsent(t.label(), l -> labels.size()));
                 case BranchInstruction b ->
                     s.append(b.opcode()).append(" L").append(labels.computeIfAbsent(b.target(), l -> labels.size()));
@@ -621,6 +686,9 @@ final class SwapPlanner {
                 case PseudoInstruction p -> {
                     continue; // line numbers, local variable names
                 }
+                case ConstantInstruction.LoadConstantInstruction k ->
+                    // ldc or ldc_w only tells where the constant pool put the value
+                    s.append("ldc ").append(k.typeKind()).append(' ').append(k.constantValue());
                 case Instruction i -> s.append(i);
                 default -> {
                     continue;

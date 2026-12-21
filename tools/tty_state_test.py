@@ -120,28 +120,34 @@ def test_stateful(check):
         app.keys(PGDN, r"text scroll=60")
         check("stateful: edited key handling applies to the next key press", app.pids() == pid)
 
-        # Field initializers don't run again after a swap: the edit is applied, but existing
-        # objects keep the values they were built with until the next restart.
-        stateful_snapshot(app, 0)
-        app.swap("AppState.java", '"Item %03d"', '"Entry %03d"', lambda t: True)
-        app.session.pump(0.3)
-        check("stateful: edited field initializer does not change existing state (expected)",
-              "Item 056" in app.text() and "Entry" not in app.text() and app.pids() == pid)
-
-        # A structural edit (new field) can't be swapped: the app restarts, and the automatic
-        # restore brings back every selection and offset, with no DevState in the app.
+        # A field initializer only runs when an object is built, so editing it restarts the app
+        # (a hot swap would leave the existing state object as it was). The automatic restore
+        # brings back every selection and offset, while the edited initializer wins for the rows.
         before = [stateful_snapshot(app, tab) for tab in (0, 1, 2)]
+        runs = app.runs_started()
+        app.edit("AppState.java", '"Item %03d"', '"Entry %03d"')
+        app.wait_restarted(runs, lambda t: "tab=2" in t and all(line in t for line in before[0][2]),
+                           "the restored state")
+        after = [stateful_snapshot(app, tab) for tab in (0, 1, 2)]
+        check("stateful: edited field initializer restarts, shows its rows and keeps the state",
+              len(app.pids()) > len(pid) and app.state_restored() and "constructor or field initializer"
+              in app.log_text() and after[0][1] == ["Entry 056"]
+              and repr(after).replace("Entry", "Item") == repr(before),
+              "".join(f"\n  tab {i}: {b} != {a}" for i, (b, a) in enumerate(zip(before, after)) if b != a)
+              + "\n" + app.text())
+
+        # A structural edit (new field) can't be swapped either: same restart, same restore, with no
+        # DevState in the app.
+        before = after
+        pids = app.pids()
         runs = app.runs_started()
         app.edit("AppState.java", "    int textScroll;", "    int textScroll;\n    int extra;")
         # The snapshots leave the app on tab 2; the restore brings that tab back too.
         app.wait_restarted(runs, lambda t: "tab=2" in t and all(line in t for line in before[0][2]),
                            "the restored state")
         after = [stateful_snapshot(app, tab) for tab in (0, 1, 2)]
-        # The list items come from the field initializer edited above ("Item" -> "Entry"): the
-        # edited code wins for them, while selections and offsets come back.
         check("stateful: structural edit restarts and restores lists, table and scroll",
-              len(app.pids()) > len(pid) and app.state_restored()
-              and after[0][1] == ["Entry 056"] and repr(after).replace("Entry", "Item") == repr(before),
+              len(app.pids()) > len(pids) and app.state_restored() and after == before,
               "".join(f"\n  tab {i}: {b} != {a}" for i, (b, a) in enumerate(zip(before, after)) if b != a)
               + "\n" + app.text())
 

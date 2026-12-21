@@ -127,6 +127,7 @@ badge, so the goal is the supported way.
 | Added or removed lambdas and method references, added or removed `private` methods, added compile-time constants (`static final` with a literal value) | hot swap, then repaint | kept, untouched |
 | A class that isn't loaded yet, or a brand-new class | loaded fresh when first used | kept |
 | A `static final` constant, or a method signature other files use | those files are recompiled too, then hot swap or restart | kept, or restored |
+| A constructor, a field initializer (`int step = 1;`), an initializer block, or a method or lambda they call | restart *(unreleased; 0.1.0 swapped it)*, on the JetBrains Runtime too | [restored](#state-across-restarts), with the edited value |
 | Added or removed fields, non-private methods, constructors, nested or anonymous classes, records, enums, supertypes | restart (hot swap on the JetBrains Runtime, see below) | [restored](#state-across-restarts) |
 | Resources (`src/main/resources`, e.g. `.tcss`) | copied, then restart | restored |
 | A compile error | nothing; the badge shows it until that file compiles; the app keeps running | kept |
@@ -138,10 +139,22 @@ added lambdas and helpers swappable anyway, the agent keeps the class's original
 and moves new private methods into a companion class it links to (details in
 [CLAUDE.md](../CLAUDE.md#enhanced-hot-swap)). What that means for you:
 
-- Field initializers don't run again for objects that already exist. A change to what a class
-  computes when it is first used (`static final` fields that aren't plain constants, such as a
-  `Style`, a list or an enum's constants) restarts the app *(unreleased; 0.1.0 swapped it and
-  kept the old values)*, on the JetBrains Runtime too.
+- Spring Boot DevTools restarts on every change. DevTools hot-swaps only what can change for
+  objects that already exist, method bodies, and restarts, keeping the state, for everything
+  that changes how objects are built:
+  - A constructor or field initializer (or an initializer block, or a method or lambda they
+    call) restarts the app *(unreleased; 0.1.0 swapped it, and objects created earlier, such as a
+    view built once at startup, kept the old values, so the edit never showed)*. After the
+    restart the edited value wins and the rest of the state comes back: edit `int step = 1;` to
+    `int step = 5;` and the counter keeps its count, then counts in fives. A lambda only stored
+    in a field (`Runnable onSave = () -> ...;`) is swapped, since it runs later; one the
+    constructor hands to another object (`button.onClick(() -> ...)`) or runs restarts. Moving
+    code to other lines doesn't count as a change.
+  - A change to what a class computes when it is first used (`static final` fields that aren't
+    plain constants, such as a `Style`, a list or an enum's constants) restarts the app
+    *(unreleased; 0.1.0 swapped it and kept the old values)*.
+
+  Both restart on the JetBrains Runtime too.
 - Reordering anonymous classes, or moving one to another method, restarts the app *(unreleased;
   0.1.0 could make an existing object run the other class's code)*.
 - New code runs the next time a method is *called*. A loop already running inside an old method
@@ -201,10 +214,10 @@ viewport, for example a list made shorter so that the selected row would fall ou
 
 What to watch for:
 
-- **Configure in render code, not in constructors.** Field initializers and constructors don't run
-  again after a swap, so an edited value there only shows after a restart (or never, for objects
-  that already exist). Build widgets and set titles, colours and layout in the method that renders
-  a frame.
+- **Configure in render code, not in constructors.** An edit to a field initializer or a
+  constructor restarts the app, because objects that already exist were built by the old code.
+  Build widgets and set titles, colours and layout in the method that renders a frame, and such
+  edits stay hot swaps.
 - **Toolkit keeps almost nothing for you.** `ToolkitRunner` rebuilds the element tree on every
   frame and only remembers the id of the focused element. Text inputs keep their text in a
   `TextInputState` you pass in. A `ListElement` (TamboUI 0.7) keeps its selection and scroll offset

@@ -258,6 +258,188 @@ class SwapPlannerTest {
         analyze(old, compile(v1.replace("\"h1\"", "\"h2\"").replace("Stream", "java.util.stream.Stream")));
     }
 
+    /** The class file {@code app.<name>} compiled from {@code body} (in package app, with java.util imports). */
+    private byte[] compileClass(String body, String name) throws Exception {
+        Path dir = tmp.resolve("v" + versions.incrementAndGet());
+        String source = "package app;\nimport java.util.*;\nimport java.util.function.*;\n" + body;
+        Javac.compile(dir.resolve("src"), dir.resolve("out"), "app.View", source);
+        return Files.readAllBytes(dir.resolve("out/app/" + name + ".class"));
+    }
+
+    private static void assertInitRefused(byte[] v1, byte[] v2, String host) {
+        Refusal r = assertThrows(Refusal.class, () -> analyze(v1, v2));
+        assertEquals("constructor or field initializer changed in " + host, r.getMessage());
+        assertFalse(r.enhancedRedefinitionHelps(), "objects that exist were built by the old code there too");
+    }
+
+    @Test
+    void changedConstructorsAndFieldInitializersAreRefused() throws Exception {
+        // Objects that already exist keep what the old constructor gave them, so the edit wouldn't show.
+        String v1 = """
+            public class View {
+                private int step = 1;
+                private final List<String> items = new ArrayList<>(List.of("a"));
+                private final String label;
+                { items.add("b"); }
+                View() { label = make("l1"); }
+                View(String s) { this(); items.add(s); }
+                private String make(String s) { return s + "!"; }
+                String r() { return label + step + items; }
+            }
+            """;
+        byte[] old = compile(v1);
+        for (String[] edit : List.of(
+                new String[] {"int step = 1;", "int step = 5;"},
+                new String[] {"List.of(\"a\")", "List.of(\"c\")"},
+                new String[] {"items.add(\"b\");", "items.add(\"x\");"},
+                new String[] {"make(\"l1\")", "make(\"l2\")"},
+                new String[] {"this(); items.add(s);", "this(); items.add(s + s);"},
+                new String[] {"return s + \"!\";", "return s + \"?\";"}, // a helper the constructor calls
+                new String[] {"private int step = 1;", "private int step = 1; { step++; }"})) {
+            assertInitRefused(old, compile(v1.replace(edit[0], edit[1])), "app.View");
+        }
+        // A removed private constructor would otherwise be kept like any removed private method.
+        String withPrivate = v1.replace("View(String s)", "private View(int i) { this(); } View(String s)");
+        assertInitRefused(compile(withPrivate), old, "app.View");
+        // Moved code (only line numbers change) and method bodies stay hot-swappable.
+        analyze(old, compile("\n\n\n" + v1.replace("{ items.add", "\n\n  { items.add")));
+        analyze(old, compile(v1.replace("label + step", "step + label")));
+    }
+
+    @Test
+    void lambdasRunByAConstructorArePartOfIt() throws Exception {
+        String v1 = """
+            public class View {
+                private final List<String> items = java.util.stream.Stream.of("a").map(s -> s + "1").toList();
+                private final Supplier<String> handler = () -> "h1";
+                private final Supplier<String> ref = this::named;
+                private String named() { return "n1"; }
+                Supplier<String> later() { return () -> "x1"; }
+            }
+            """;
+        byte[] old = compile(v1);
+        // A lambda run while a field is computed: the field keeps what the old code computed.
+        assertInitRefused(old, compile(v1.replace("s + \"1\"", "s + \"2\"")), "app.View");
+        // Lambdas only stored in a field run later, and then the new code: swapping is right.
+        analyze(old, compile(v1.replace("\"h1\"", "\"h2\"")));
+        analyze(old, compile(v1.replace("\"n1\"", "\"n2\"")));
+        analyze(old, compile(v1.replace("\"x1\"", "\"x2\"")));
+        // A lambda added before the constructor's own renumbers them: still the same constructor.
+        analyze(
+                old,
+                compile(v1.replace(
+                        "private final List", "private Runnable first() { return () -> {}; }\n private final List")));
+    }
+
+    @Test
+    void anonymousAndInnerClassConstructorsOnlyChangeWithTheirOwnInitializers() throws Exception {
+        String v1 = """
+            public class View {
+                private String name = "view";
+                Supplier<String> make(int n) {
+                    int twice = n * 2;
+                    return new Supplier<String>() {
+                        private final String prefix = "p1";
+                        public String get() { return prefix + twice + name; }
+                    };
+                }
+                class In { String go() { return name + "i1"; } }
+            }
+            """;
+        byte[] anon = compileClass(v1, "View$1");
+        byte[] inner = compileClass(v1, "View$In");
+        // Editing the enclosing method or the anonymous class's method leaves its constructor alone,
+        // which only stores the captured values.
+        analyze(anon, compileClass(v1.replace("n * 2", "n * 3"), "View$1"));
+        analyze(anon, compileClass(v1.replace("prefix + twice", "twice + prefix"), "View$1"));
+        analyze(inner, compileClass(v1.replace("\"i1\"", "\"i2\""), "View$In"));
+        assertInitRefused(anon, compileClass(v1.replace("\"p1\"", "\"p2\""), "View$1"), "app.View$1");
+    }
+
+    @Test
+    void recordConstructorsAreConstructors() throws Exception {
+        String v1 = """
+            public class View {
+                record R(int a, String b) {
+                    R { b = b + "1"; }
+                    String show() { return a + b; }
+                }
+            }
+            """;
+        byte[] old = compileClass(v1, "View$R");
+        assertInitRefused(old, compileClass(v1.replace("b + \"1\"", "b + \"2\""), "View$R"), "app.View$R");
+        analyze(old, compileClass(v1.replace("a + b", "b + a"), "View$R"));
+    }
+
+    @Test
+    void enumConstructorsRunInTheStaticInitializer() throws Exception {
+        String v1 = """
+            public enum View {
+                A, B;
+                private final String label;
+                View() { label = name() + "1"; }
+                String label() { return label; }
+            }
+            """;
+        byte[] old = compile(v1);
+        Refusal r = assertThrows(Refusal.class, () -> analyze(old, compile(v1.replace("\"1\"", "\"2\""))));
+        assertFalse(r.enhancedRedefinitionHelps());
+        analyze(old, compile(v1.replace("return label;", "return label + \"\";")));
+    }
+
+    @Test
+    void initializersStayTheSameWhenTheConstantPoolGrows() throws Exception {
+        // Past 255 constants javac loads them with ldc_w instead of ldc: the same code all the same.
+        String v1 = """
+            public class View {
+                static final List<String> L = List.of("a");
+                private final Supplier<String> s = () -> "b";
+                private final String t = s.get();
+                String r() { return L.get(0) + t; }
+            }
+            """;
+        StringBuilder many = new StringBuilder("private Object many() { return new String[] {\"c\"");
+        for (int i = 0; i < 300; i++) {
+            many.append(", \"c").append(i).append('"');
+        }
+        many.append("}; }\n");
+        byte[] old = compile(v1);
+        analyze(old, compile(v1.replace("String r()", many + "String r()")));
+    }
+
+    @Test
+    void debugInformationIsNotCode() throws Exception {
+        // The build may compile without -g (no local variable table), the session always with it.
+        String source = """
+            package app;
+            public class View {
+                static final int N;
+                static { int x = 2; N = x * 2; }
+                private final int m;
+                View() { int y = N; m = y + 1; }
+                String r() { int z = m; return "" + z; }
+            }
+            """;
+        Path src = Files.createDirectories(tmp.resolve("g/src/app"));
+        Files.writeString(src.resolve("View.java"), source);
+        byte[][] versions = new byte[2][];
+        for (int i = 0; i < 2; i++) {
+            Path out = Files.createDirectories(tmp.resolve("g/out" + i));
+            List<String> args = new java.util.ArrayList<>(List.of("-d", out.toString()));
+            if (i == 1) {
+                args.add("-g");
+            }
+            args.add(src.resolve("View.java").toString());
+            assertEquals(
+                    0,
+                    javax.tools.ToolProvider.getSystemJavaCompiler()
+                            .run(null, null, null, args.toArray(String[]::new)));
+            versions[i] = Files.readAllBytes(out.resolve("app/View.class"));
+        }
+        analyze(versions[0], versions[1]);
+        analyze(versions[1], versions[0]);
+    }
+
     @Test
     void anonymousClassesKeepWhereTheyAreDeclared() throws Exception {
         String a = "Runnable a() { return new Runnable() { public void run() { System.out.println(1); } }; }";

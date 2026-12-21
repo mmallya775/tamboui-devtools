@@ -16,7 +16,9 @@ import java.util.function.UnaryOperator;
  * Every feature adds a term to {@code App.probe()}, the observable output that a hot-swapped JVM
  * must produce exactly like a fresh one; some also add a long-lived object to {@code App.hold()},
  * created by the first version and called after every swap. Its output starts with its tag
- * ({@code <id>:}), so an old object that runs another feature's code shows up.
+ * ({@code <id>:}), so an old object that runs another feature's code shows up. {@code App.kept()} is
+ * an App created by the first probe of the JVM, so edits to instance initialization that a hot swap
+ * wouldn't apply to it show up as a difference.
  */
 record SwapFuzzProgram(List<Feature> features, List<String> colors, int labelSalt, int nextId) {
 
@@ -37,7 +39,7 @@ record SwapFuzzProgram(List<Feature> features, List<String> colors, int labelSal
         INTERFACE(4),
         CONCAT(1),
         TRY(3),
-        INIT(2),
+        INIT(5),
         BRIDGE(2),
         STATIC_LAMBDA(2),
         LOCAL_CLASS(2),
@@ -231,8 +233,16 @@ record SwapFuzzProgram(List<Feature> features, List<String> colors, int labelSal
                     StringBuilder out = new StringBuilder();
             %s        out.append(Other.all()).append('|');
                     out.append(Arrays.toString(Color.values())).append('|');
-                    out.append(app.log);
+                    out.append(app.log).append('|').append(kept().log);
                     return out.toString();
+                }
+
+                /** An App created by the first probe of this JVM and kept for the following ones. */
+                static App kept() {
+                    if (Harness.kept == null) {
+                        Harness.kept = new App();
+                    }
+                    return Harness.kept;
                 }
 
                 public static Map<String, Supplier<String>> hold() {
@@ -305,6 +315,9 @@ record SwapFuzzProgram(List<Feature> features, List<String> colors, int labelSal
         import java.util.function.Supplier;
 
         public final class Harness {
+            /** See App.kept(). */
+            static App kept;
+
             public static String probe() {
                 try {
                     return App.probe();
@@ -717,10 +730,32 @@ record SwapFuzzProgram(List<Feature> features, List<String> colors, int labelSal
                 call = "tf_K()";
             }
             case INIT -> {
-                members = f.variant() == 0
-                        ? "    { log.append(\"@K\").append(V); }\n"
-                        : "    { Supplier<String> s = () -> \"@K\" + V; log.append(s.get()); }\n";
-                call = null;
+                // Instance initialization, seen through kept(), an App created by the version that ran
+                // first: an edit only shows there after a restart.
+                switch (f.variant()) {
+                    case 0 -> {
+                        members = "    { log.append(\"@K\").append(V); }\n";
+                        call = null;
+                    }
+                    case 1 -> {
+                        members = "    { Supplier<String> s = () -> \"@K\" + V; log.append(s.get()); }\n";
+                        call = null;
+                    }
+                    case 2 -> {
+                        members = "    private int fv_K = V;\n";
+                        call = "\"@K\" + app.fv_K + \"/\" + kept().fv_K";
+                    }
+                    case 3 -> {
+                        members = "    private final String fh_K = fih_K();\n" + "    " + priv
+                                + "String fih_K() { return \"@K\" + V; }\n";
+                        call = "app.fh_K + kept().fh_K";
+                    }
+                    default -> {
+                        // Stored in the field and run later: a swap gives the kept object the new body.
+                        members = "    private final Supplier<String> fs_K = () -> \"@K\" + V;\n";
+                        call = "app.fs_K.get() + kept().fs_K.get()";
+                    }
+                }
             }
             case BRIDGE -> {
                 if (f.variant() == 0) {
