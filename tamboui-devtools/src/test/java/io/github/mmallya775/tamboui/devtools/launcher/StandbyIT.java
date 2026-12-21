@@ -171,6 +171,43 @@ class StandbyIT {
         assertFalse(log().contains("in the standby JVM"), log());
     }
 
+    @Test
+    void aDiscardedStandbyDeletesItsTemporaryFiles() throws Exception {
+        // As JLine does: its native library is unpacked into a temporary file by a static initializer.
+        buildLib("""
+            package lib;
+            public class Lib {
+                public static final String MODE = unpack();
+                static String unpack() {
+                    try {
+                        java.io.File file = new java.io.File("unpacked-" + ProcessHandle.current().pid());
+                        file.createNewFile();
+                        file.deleteOnExit();
+                        return "unpacked";
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                public static String hello() { return "lib"; }
+            }
+            """);
+        start("", Map.of());
+        await("v1");
+        String standbyPid = awaitStandby(", (\\d+) classes\\)");
+        assertTrue(Files.exists(project.resolve("unpacked-" + standbyPid)), "the standby didn't initialize Lib");
+
+        Files.writeString(project.resolve("stop"), "");
+        assertEquals(0, session.get(20, TimeUnit.SECONDS));
+        session = null;
+        assertTrue(awaitGone(Long.parseLong(standbyPid)), "standby JVM left running");
+        try (Stream<Path> files = Files.list(project)) {
+            assertEquals(
+                    List.of(),
+                    files.filter(f -> f.getFileName().toString().startsWith("unpacked-"))
+                            .toList());
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private void start(String setup, Map<String, String> env, String... extraAppClasses) throws Exception {
