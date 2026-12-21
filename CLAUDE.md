@@ -20,12 +20,14 @@ mvn install -Dinvoker.skip          #   the same without the invoker ITs
 mvn test -pl tamboui-devtools -Dtest=IncrementalCompileTest
 mvn verify -pl tamboui-devtools-maven-plugin -Dinvoker.test=multi-module   # one invoker IT
 python3 tools/run_tty_tests.py      # all real-terminal tests (needs: pip install pyte, mvn install)
-python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state
+python3 tools/run_tty_tests.py smoke  #   or only some: smoke, state, gradle
 python3 tools/tty_smoke_test.py     #   end-to-end check: counter-app, and css-app (resource edits)
 python3 tools/tty_state_test.py     #   UI state survives hot swaps and restarts (stateful, toolkit)
+GRADLE=/path/to/bin/gradle python3 tools/tty_gradle_test.py  # the Gradle flow (skipped without Gradle)
 python3 tools/bench_reload.py       # save-to-screen latency of hot swap and restart (median of 10)
 python3 tools/check_links.py        # relative links and anchors in the Markdown files
 python3 tools/compat_matrix.py      # unit tests against other TamboUI releases (--tty: terminal tests too)
+python3 tools/chaos.py              # seeded random dev session, ~40 s (--seed N --steps N --mode, --memory N)
 ```
 
 - JDK 25 is required: the agent uses `java.lang.classfile`.
@@ -43,6 +45,23 @@ python3 tools/compat_matrix.py      # unit tests against other TamboUI releases 
   `@Execution(CONCURRENT)` (`src/test/resources/junit-platform.properties`). Give every test its
   own `@TempDir`; a test that changes JVM-wide state (system properties, `DevState`) must declare
   it with `@ResourceLock`. Wait for conditions with a deadline, never for a fixed time.
+- Coverage: JaCoCo is not in the poms; run it from the command line. Attaching its agent through
+  `JAVA_TOOL_OPTIONS` reaches every JVM of the build: the test JVMs, the app JVMs of the `*IT`
+  tests, the CLI supervisors, and the invoker ITs' Maven builds and apps.
+  ```bash
+  mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.agent:0.8.14:jar:runtime -DoutputDirectory=/tmp/jacoco
+  mvn -q dependency:copy -Dartifact=org.jacoco:org.jacoco.cli:0.8.14:jar:nodeps -DoutputDirectory=/tmp/jacoco
+  JAVA_TOOL_OPTIONS="-javaagent:/tmp/jacoco/org.jacoco.agent-0.8.14-runtime.jar=destfile=/tmp/jacoco/all.exec,append=true,includes=io.github.mmallya775.tamboui.devtools.*" mvn install -Dmaven.test.failure.ignore=true
+  java -jar /tmp/jacoco/org.jacoco.cli-0.8.14-nodeps.jar report /tmp/jacoco/all.exec \
+    --classfiles tamboui-devtools/target/classes --classfiles tamboui-devtools-maven-plugin/target/classes \
+    --sourcefiles tamboui-devtools/src/main/java --sourcefiles tamboui-devtools-maven-plugin/src/main/java \
+    --html /tmp/jacoco/html
+  ```
+  The tests that need a standby JVM fail in this run (`StandbyIT`, two `SupervisorProcessIT`
+  cases): the JVM announces `JAVA_TOOL_OPTIONS` on startup, so the session rightly turns the
+  standby off, and its code is undercounted. Not counted either: JVMs killed with SIGKILL write
+  no data, and a line ending in `System.exit` shows as missed. The generated `HelpMojo` is in
+  the report.
 - `examples/` is **not** a reactor module. It uses the *installed* plugin, so run `mvn install`
   before trying a change there.
 - Anything involving the TTY (key input, screen output, terminal cleanup) can only be checked
@@ -51,6 +70,12 @@ python3 tools/compat_matrix.py      # unit tests against other TamboUI releases 
   handling. They share `tools/ttylib.py` (a dev session on a temporary copy of an example, read
   through the pyte emulator); `KEEP_WORK=1` keeps the copy and its `dev.log`. They need only
   Python 3 and pyte, and CI runs them on Linux (`.github/workflows/ci.yml`).
+- `tools/chaos.py` plays a long, seeded random dev session on `tools/chaos-app` (key presses,
+  resizes, swappable and structural edits, new/deleted/renamed classes, compile errors, throwing
+  render code, editor-style saves, crashes, stylesheet edits) and checks the screen, the kept
+  state and the reload decision after every step. Run a few hundred steps with new seeds after
+  changes to swapping, state restore or the supervisor; a failure prints the seed and the steps
+  to repeat it. `--memory N` measures heap, metaspace and classes over N hot swaps.
 
 ## Layout
 
@@ -77,6 +102,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
                                       (and a modifiable post-render processor list), and
                                       AutoRestore.runStarting/runEnded around TuiRunner.run
       AutoRestore.java                state across restarts without app code (public: instrumented code)
+      Standby.java                    standby JVM side: waits in premain, prepares library classes
       StateCapture.java               object graph → StateSnapshot by reflection; the exclusion list
       StateSnapshot.java              class-independent graph copy + binary form
       StateMerger.java                three-way restore (base / last / current) into live objects
@@ -86,6 +112,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       StatusOverlay.java              the badge, as a PostRenderProcessor (links against TamboUI)
     launcher/                         the supervisor
       DevSession.java                 session loop: launch, watch, compile, relaunch
+      StandbyJvm.java                 keeps the next app JVM started and prepared for a restart
       AgentPoke.java                  client side of the PokeServer
       IncrementalBuild.java           staging, API-change detection, dependents, pending failures,
                                       stale classes, routing classes to their module
@@ -106,8 +133,10 @@ tamboui-devtools-maven-plugin/        Maven plugin, goal prefix tamboui-dev (plu
     Arguments.java                    splits tamboui.args / tamboui.jvmArgs respecting quotes
     ResourceRoots.java                resource dirs safe to copy raw (not filtered, no targetPath)
   src/it/                             invoker ITs: run-app, multi-module, annotation-processor,
-                                      autodetect-main, ambiguous-main
-examples/counter-app/                 standalone Maven + Gradle example (not in the reactor)
+                                      processor-managed-version, processor-without-version,
+                                      preview-features, autodetect-main, ambiguous-main
+examples/counter-app/                 standalone Maven + Gradle example (not in the reactor);
+                                      tamboui-dev.gradle.kts is the Gradle support users copy
 examples/stateful-app/                widgets with ListState/TableState/TabsState (not in the reactor)
 examples/toolkit-app/                 Toolkit DSL: list, text inputs, focus (not in the reactor)
 examples/css-app/                     Toolkit styled by a .tcss stylesheet (not in the reactor)
@@ -115,9 +144,11 @@ tools/ttylib.py                       pseudo-terminal session helpers shared by 
 tools/run_tty_tests.py                runs every terminal test
 tools/tty_smoke_test.py               pseudo-terminal end-to-end test
 tools/tty_state_test.py               pseudo-terminal test: state kept across hot swaps and restarts
+tools/tty_gradle_test.py              pseudo-terminal test of the Gradle flow (also multi-project)
 tools/bench_reload.py                 reload latency benchmark
 tools/check_links.py                  Markdown link checker
 tools/compat_matrix.py                tests against other TamboUI versions
+tools/chaos.py, tools/chaos-app/      seeded random dev-session test and the app it edits
 .github/workflows/ci.yml              CI: build and tests (Linux, macOS), terminal tests (Linux)
 docs/guide.md                         user guide
 ```
@@ -152,6 +183,17 @@ docs/guide.md                         user guide
    - restart marker present → relaunch;
    - exit code 0 → end the session;
    - anything else → wait for the next good change, then relaunch.
+
+   A relaunch normally releases the **standby JVM** (`StandbyJvm`, agent side `Standby`): started
+   with the app's command line once the app is up, it waits in `premain` and meanwhile initializes
+   the JDK and library classes the running app initialized, in order (from its
+   `-Xlog:class+init` file). It never loads a class from a classes directory (it refuses if one
+   gets loaded), touches nothing of the agent before its release, only loads classes when the app
+   changed system properties, locale or time zone at run time, and halts when its connection to
+   the supervisor closes. The first one of a session is a probe whose output goes to a file: a JVM
+   that prints at startup would print over the app, so then there is none. `tamboui.standby=false`
+   turns it off; Windows, non-HotSpot JVMs and options that clash in two JVMs (debug ports, other
+   agents, log files) never get one.
 
 At session start, before the first launch, the supervisor starts a warm-up compile so javac is
 loaded when the first save comes. When compiles run annotation processors, it waits for it (at
@@ -301,8 +343,8 @@ Contributions are accepted under the project's [MIT license](LICENSE).
 
 - Filtered resources (and those with a `targetPath`) aren't watched; applying Maven's filtering
   in the session would fix that.
-- Gradle has no plugin, only the argument-file task in the example, and its current version hasn't
-  been run with a real Gradle (only an argument file in its format was tested).
+- Gradle has no plugin, only the script `examples/counter-app/tamboui-dev.gradle.kts`, applied
+  with `apply(from = ...)`; the session is started by `java`, not by Gradle.
 - Annotation processors in dev mode are only tested with Lombok (the `annotation-processor`
   invoker IT).
 - Windows hasn't been tested. `Process.destroy()` there doesn't let shutdown hooks run, so the
@@ -311,3 +353,6 @@ Contributions are accepted under the project's [MIT license](LICENSE).
   classes (they change the nest attributes, which HotSpot can't redefine). Added fields might be
   done by keeping their values in a side table, rewriting field accesses in the companion.
 - Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
+- Every hot swap leaves ~30 KB of metaspace behind (the JVM keeps old class versions, and each
+  lambda call site links a new class), about 30 MB per 1,000 swaps (`tools/chaos.py --memory`);
+  the heap stays flat. A restart frees it.

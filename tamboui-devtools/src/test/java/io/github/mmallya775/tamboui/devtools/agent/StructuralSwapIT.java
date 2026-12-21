@@ -199,6 +199,23 @@ class StructuralSwapIT {
     }
 
     @Test
+    void removingAConstantDeclaredBeforeOtherFieldsIsSwapped() throws Exception {
+        // HotSpot compares fields in declaration order: the constant kept from the JVM version must
+        // stay where the JVM has it, not move behind the fields declared after it.
+        start(view(HANDLER + """
+            private static final String TITLE = "Title";
+            private int count;
+            private static int total;
+            public String render() { count++; total++; return TITLE + " v1"; }
+            """), "Title v1 | h");
+        swap(view(HANDLER + """
+            private int count;
+            private static int total;
+            public String render() { count++; total++; return "v2 " + (count > 3 && total > 3); }
+            """), "v2 true | h");
+    }
+
+    @Test
     void nestedClassCallingANewHelperOfItsOuterClass() throws Exception {
         start(view(HANDLER + """
             static class Row { String text() { return "row"; } }

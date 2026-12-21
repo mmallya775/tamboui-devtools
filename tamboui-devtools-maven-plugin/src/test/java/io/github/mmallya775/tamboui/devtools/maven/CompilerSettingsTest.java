@@ -161,6 +161,42 @@ class CompilerSettingsTest {
         assertFalse(s.annotationProcessing());
     }
 
+    @Test
+    void readsTheOldSingleStringCompilerArgument() throws Exception {
+        Plugin plugin = plugin("<configuration><compilerArgument>  -Xlint:unchecked   -Xmaxerrs 5"
+                + " </compilerArgument></configuration>");
+
+        assertEquals(
+                List.of("-Xlint:unchecked", "-Xmaxerrs", "5"),
+                CompilerSettings.from(plugin, new Properties()).javacArgs());
+    }
+
+    @Test
+    void readsEveryPartOfAProcessorPathAndSkipsIncompleteOnes() throws Exception {
+        Plugin plugin = plugin("""
+            <configuration>
+              <annotationProcessorPaths>
+                <path><artifactId>no-group</artifactId><version>1</version></path>
+                <path>
+                  <groupId>g</groupId><artifactId>a</artifactId><version>2</version>
+                  <classifier>jdk11</classifier><type>zip</type>
+                  <exclusions>
+                    <exclusion><groupId>x</groupId><artifactId>y</artifactId></exclusion>
+                    <exclusion><groupId>z</groupId><artifactId>*</artifactId></exclusion>
+                  </exclusions>
+                </path>
+              </annotationProcessorPaths>
+            </configuration>\
+            """);
+
+        CompilerSettings s = CompilerSettings.from(plugin, new Properties());
+
+        assertTrue(s.annotationProcessing());
+        assertEquals(
+                List.of(new CompilerSettings.ProcessorPath("g", "a", "2", "jdk11", "zip", List.of("x:y", "z:*"))),
+                s.processorPaths());
+    }
+
     private static Plugin plugin(String configuration) throws Exception {
         Plugin plugin = new Plugin();
         plugin.setGroupId("org.apache.maven.plugins");

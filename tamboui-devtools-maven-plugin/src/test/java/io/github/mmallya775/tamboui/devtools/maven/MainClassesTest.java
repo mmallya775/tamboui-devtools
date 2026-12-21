@@ -75,6 +75,30 @@ class MainClassesTest {
     }
 
     @Test
+    void instanceMainNeedsAConstructorTheLauncherCanCall() throws Exception {
+        Path classes = compile(Map.of(
+                "Hello.java", "void main() { }", // a compact source file (JEP 512)
+                "d/Plain.java", "package d; class Plain { void main(String[] args) {} }",
+                "d/Single.java", "package d; class Single { private Single() {} void main() {} }",
+                "d/Iface.java", "package d; interface Iface { static void main(String[] a) {} }",
+                "d/Rec.java", "package d; record Rec(int x) { void main() {} }"));
+
+        assertEquals(List.of("Hello", "d.Iface", "d.Plain"), MainClasses.find(classes));
+    }
+
+    @Test
+    void filesThatAreNotLaunchableClassesAreSkipped() throws Exception {
+        Path classes = compile(Map.of(
+                "module-info.java", "module m { }",
+                "e/package-info.java", "package e;",
+                "e/App.java", "package e; public class App { public static void main(String[] a) {} }"));
+        Files.write(classes.resolve("e/Broken.class"), new byte[] {(byte) 0xCA, (byte) 0xFE});
+        Files.writeString(classes.resolve("e/notes.class.txt"), "not a class");
+
+        assertEquals(List.of("e.App"), MainClasses.find(classes));
+    }
+
+    @Test
     void missingClassesDirectoryHasNoCandidates() throws Exception {
         assertEquals(List.of(), MainClasses.find(tmp.resolve("nope")));
     }

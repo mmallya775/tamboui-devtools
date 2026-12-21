@@ -33,9 +33,13 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   the right line.
 - A private helper changed between `static` and instance (an IDE's "make static") is hot-swapped
   instead of restarting.
-- The Gradle example's `tambouiDev` task reads release, encoding, compiler arguments and
-  annotation processors from `compileJava`, and works with the configuration cache. It hasn't been
-  run with a real Gradle yet; an argument file in its format was checked to start a working session.
+- **Gradle:** a copy-and-apply script, `examples/counter-app/tamboui-dev.gradle.kts`, replaces
+  the task pasted into the build script. Tested with Gradle 9.9.4 (daemon, configuration cache,
+  multi-project). It reads release, encoding, compiler arguments and annotation processors from
+  `compileJava` and the main class from the application plugin, runs the session on the build's
+  Java toolchain, and runs library projects from their classes directories (their sources
+  recompiled on save), where before the app didn't start because their jars weren't built. It no
+  longer uses `by configurations.creating`, deprecated in Gradle 9.6.
 - A stylesheet example (`examples/css-app`), and a short README in every example.
 
 ### Changed
@@ -54,6 +58,9 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 
 ### Fixed
 
+- Removing a constant declared before other fields restarted the app instead of hot-swapping it.
+- A record the app had replaced in a list or map (`tasks.set(i, task.toggled())`) came back with
+  its old value after a restart.
 - Source roots added during the build (build-helper's `add-source`) weren't watched.
 - Classes a source no longer declares (a deleted nested class) stayed in `target/classes`, so code
   using them still compiled in dev mode.
