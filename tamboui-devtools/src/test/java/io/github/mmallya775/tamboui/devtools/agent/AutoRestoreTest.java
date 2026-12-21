@@ -1,14 +1,17 @@
 package io.github.mmallya775.tamboui.devtools.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -163,6 +166,17 @@ class AutoRestoreTest {
         Editor restored = new Editor();
         AutoRestore.runStarting(null, restored, null);
         assertEquals("draft", restored.text);
+    }
+
+    @Test
+    void aFailedSaveLeavesNoPartialFile() throws Exception {
+        StateSnapshot broken = new StateSnapshot();
+        broken.roots.add(new Object()); // written last: the file is partly written by then
+        Path file = session.resolve(SessionLayout.APP_STATE_FILE);
+        assertThrows(IOException.class, () -> AutoRestore.write(file, List.of(new AutoRestore.Saved(broken, broken))));
+        try (Stream<Path> files = Files.list(session)) {
+            assertEquals(List.of(), files.toList());
+        }
     }
 
     private static void assertCollected(WeakReference<?> ref, String what) throws InterruptedException {

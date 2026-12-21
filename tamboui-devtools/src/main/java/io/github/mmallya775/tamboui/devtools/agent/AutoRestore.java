@@ -256,21 +256,25 @@ public final class AutoRestore {
 
     static void write(Path file, List<Saved> saved) throws IOException {
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
-            out.writeInt(MAGIC);
-            out.writeInt(saved.size());
-            for (Saved s : saved) {
-                out.writeBoolean(s.base() != null);
-                if (s.base() != null) {
-                    s.base().write(out);
-                }
-                out.writeBoolean(s.last() != null);
-                if (s.last() != null) {
-                    s.last().write(out);
+        try {
+            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
+                out.writeInt(MAGIC);
+                out.writeInt(saved.size());
+                for (Saved s : saved) {
+                    out.writeBoolean(s.base() != null);
+                    if (s.base() != null) {
+                        s.base().write(out);
+                    }
+                    out.writeBoolean(s.last() != null);
+                    if (s.last() != null) {
+                        s.last().write(out);
+                    }
                 }
             }
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp); // only there when it failed, e.g. on a full disk
         }
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     static List<Saved> read(Path file) throws IOException {

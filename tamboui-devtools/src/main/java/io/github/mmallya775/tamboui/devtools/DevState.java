@@ -206,10 +206,14 @@ public final class DevState {
         Path file = session.resolve(SessionLayout.STATE_FILE);
         try {
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            try (ObjectOutputStream out = new ObjectOutputStream(Files.newOutputStream(tmp))) {
-                out.writeObject(new HashMap<>(values));
+            try {
+                try (ObjectOutputStream out = new ObjectOutputStream(Files.newOutputStream(tmp))) {
+                    out.writeObject(new HashMap<>(values));
+                }
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(tmp); // only there when it failed, e.g. on a full disk
             }
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException e) {
             log(session, "could not save DevState: " + e);
         }
