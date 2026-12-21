@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.mmallya775.tamboui.devtools.testsupport.Javac;
 import java.lang.reflect.Method;
@@ -53,6 +54,19 @@ class StructuralSwapTest {
             Object result = probe.invoke(null, classes, tmp.resolve("src2"), pd, define);
             assertEquals("rewritten", result);
         }
+    }
+
+    @Test
+    void codeFromEverNewPlacesIsNotRememberedForever() throws Exception {
+        // An app that loads its plugins or scripts from a new directory or jar every time.
+        StructuralSwap structural = new StructuralSwap(List.of(tmp.resolve("classes")), m -> {}, r -> {});
+        for (int i = 0; i < 5_000; i++) {
+            CodeSource source = new CodeSource(
+                    tmp.resolve("plugin" + i + ".jar").toUri().toURL(), (java.security.cert.Certificate[]) null);
+            structural.transform(
+                    getClass().getClassLoader(), "plugin/Main", null, new ProtectionDomain(source, null), new byte[0]);
+        }
+        assertTrue(structural.rememberedLocations() <= 1_000, "remembered: " + structural.rememberedLocations());
     }
 
     /** Runs inside {@link Loader}. */
