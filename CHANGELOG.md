@@ -58,6 +58,13 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 
 ### Fixed
 
+- A project reached through a symbolic link (on macOS, anything under `/var` or `/tmp`, which
+  link to `/private/...`) got no enhanced hot swap: adding a lambda or a helper restarted the app.
+  Classes of library modules could also be copied into the app module, and a body-only edit
+  recompiled its dependents. Paths are now compared with their links resolved.
+- On macOS, the standby JVM never initialized classes ahead of a restart: the property the macOS
+  launcher sets once the app starts (`apple.awt.application.name`) counted as a setting the app
+  changed.
 - Editing a constructor or a field initializer (`int step = 1;` → `5`) was hot-swapped, so
   objects that already existed, such as a view created once at startup, kept the old values and
   the edit never showed. It now restarts the app; the state comes back and the edited value wins.
