@@ -223,6 +223,8 @@ public final class DevSession {
             return exitCode;
         } finally {
             appRunning = false;
+            // From here on shutDown() leaves the terminal alone: it was restored above, and doing it
+            // again after a message would move the cursor back over it.
             process = null;
         }
     }

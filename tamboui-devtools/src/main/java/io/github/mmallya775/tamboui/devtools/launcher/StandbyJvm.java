@@ -180,7 +180,8 @@ final class StandbyJvm implements AutoCloseable {
                 log.info("standby JVM started (pid " + next.process.pid() + ")");
                 watch(next);
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
+            // Leaving with "starting" still set is only right when standbys are off for good.
             disable("could not start a standby JVM: " + e);
         }
     }

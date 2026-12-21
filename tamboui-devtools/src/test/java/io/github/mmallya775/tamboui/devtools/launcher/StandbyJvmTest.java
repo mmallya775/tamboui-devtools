@@ -3,6 +3,7 @@ package io.github.mmallya775.tamboui.devtools.launcher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -14,8 +15,10 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -39,6 +42,9 @@ class StandbyJvmTest {
             }
             try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), Integer.parseInt(spec[0]))) {
                 socket.getOutputStream().write((spec[1] + "\nready\n").getBytes(StandardCharsets.UTF_8));
+                if (args.length > 1) {
+                    Thread.sleep(60_000); // hangs: neither answers nor notices a closed connection
+                }
                 if (socket.getInputStream().read() != 'G') {
                     Runtime.getRuntime().halt(0);
                 }
@@ -114,18 +120,59 @@ class StandbyJvmTest {
         }
     }
 
-    private void prepare() {
+    @Test
+    void closingEndsATakeThatGetsNoAnswer() throws Exception {
+        prepare("hang");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!log().contains("standby JVM started")) {
+            if (System.nanoTime() > deadline) {
+                fail("no standby started: " + log());
+            }
+            Thread.sleep(5);
+        }
+        CompletableFuture<Process> take = CompletableFuture.supplyAsync(() -> standby.take(false));
+        Thread.sleep(300); // well into the wait
+        assertFalse(take.isDone(), "the standby answered");
+
+        // The session's shutdown hook closes this first, then needs the lock the launch holds.
+        CompletableFuture<Void> close = CompletableFuture.runAsync(standby::close);
+        assertNull(take.get(10, TimeUnit.SECONDS));
+        close.get(10, TimeUnit.SECONDS);
+        assertEquals(Set.of(), alive());
+    }
+
+    @Test
+    void anErrorWhileStartingTurnsStandbysOff() throws Exception {
+        // Such as "unable to create native thread". Otherwise nothing would be started any more
+        // without a word in the log, and the error would be printed over the app.
+        standby.prepare(
+                List.of("java"),
+                command -> {
+                    throw new OutOfMemoryError("no more threads");
+                },
+                1);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!log().contains("standby JVM turned off for this session")) {
+            if (System.nanoTime() > deadline) {
+                fail("not turned off: " + log());
+            }
+            Thread.sleep(5);
+        }
+    }
+
+    private void prepare(String... extraArgs) {
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
         String classpath = Path.of("target/test-classes").toAbsolutePath()
                 + File.pathSeparator
                 + Path.of("target/classes").toAbsolutePath();
-        List<String> command = List.of(
+        List<String> command = new ArrayList<>(List.of(
                 java.toString(),
                 "-XX:TieredStopAtLevel=1",
                 "-cp",
                 classpath,
                 FakeStandby.class.getName(),
-                started.toString());
+                started.toString()));
+        command.addAll(List.of(extraArgs));
         standby.prepare(command, ProcessBuilder::new, 1);
     }
 
