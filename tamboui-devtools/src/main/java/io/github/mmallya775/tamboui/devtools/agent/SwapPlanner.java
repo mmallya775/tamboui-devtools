@@ -548,8 +548,8 @@ final class SwapPlanner {
     }
 
     /**
-     * The code of a method, without line numbers and with lambda method names left out, so a lambda
-     * that only moved or got renumbered compares equal.
+     * The code of a method, without line numbers, constant pool positions and lambda method names, so
+     * a lambda that only moved or got renumbered compares equal.
      */
     static String canonical(MethodModel m, String host) {
         return canonical(m, host, null);
@@ -621,6 +621,9 @@ final class SwapPlanner {
                 case PseudoInstruction p -> {
                     continue; // line numbers, local variable names
                 }
+                case ConstantInstruction.LoadConstantInstruction k ->
+                    // ldc or ldc_w only tells where the constant pool put the value
+                    s.append("ldc ").append(k.typeKind()).append(' ').append(k.constantValue());
                 case Instruction i -> s.append(i);
                 default -> {
                     continue;

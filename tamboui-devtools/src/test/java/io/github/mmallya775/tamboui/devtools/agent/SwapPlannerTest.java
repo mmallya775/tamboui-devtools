@@ -259,6 +259,26 @@ class SwapPlannerTest {
     }
 
     @Test
+    void initializersStayTheSameWhenTheConstantPoolGrows() throws Exception {
+        // Past 255 constants javac loads them with ldc_w instead of ldc: the same code all the same.
+        String v1 = """
+            public class View {
+                static final List<String> L = List.of("a");
+                private final Supplier<String> s = () -> "b";
+                private final String t = s.get();
+                String r() { return L.get(0) + t; }
+            }
+            """;
+        StringBuilder many = new StringBuilder("private Object many() { return new String[] {\"c\"");
+        for (int i = 0; i < 300; i++) {
+            many.append(", \"c").append(i).append('"');
+        }
+        many.append("}; }\n");
+        byte[] old = compile(v1);
+        analyze(old, compile(v1.replace("String r()", many + "String r()")));
+    }
+
+    @Test
     void anonymousClassesKeepWhereTheyAreDeclared() throws Exception {
         String a = "Runnable a() { return new Runnable() { public void run() { System.out.println(1); } }; }";
         String b = "Runnable b() { return new Runnable() { public void run() { System.out.println(2); } }; }";
