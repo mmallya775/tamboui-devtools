@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.mmallya775.tamboui.devtools.internal.SessionLayout;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,5 +93,84 @@ class AutoRestoreTest {
         AutoRestore.runStarting(null, editor, null);
         assertEquals("", editor.text);
         assertTrue(Files.notExists(session.resolve(SessionLayout.APP_STATE_FILE)));
+    }
+
+    @Test
+    void thePreviousRunsStateIsReleasedOnceItIsRestored() throws Exception {
+        newRun();
+        Editor editor = new Editor();
+        AutoRestore.runStarting(null, editor, null);
+        editor.text = "draft";
+        restart();
+
+        newRun();
+        Editor editor2 = new Editor();
+        AutoRestore.runStarting(null, editor2, null);
+        assertEquals("draft", editor2.text);
+        // Restored strings are the snapshot's own: once the app drops one, nothing may hold it.
+        WeakReference<String> restored = new WeakReference<>(editor2.text);
+        editor2.text = "";
+        assertCollected(restored, "a value of the previous run");
+    }
+
+    @Test
+    void aStateThatIsNotKeptDoesNotKeepTheAppsObjectsAlive() throws Exception {
+        newRun();
+        AutoRestore.captureBudgetNanos = 0;
+        Object runner = new Object();
+        Editor editor = new Editor();
+        AutoRestore.runStarting(runner, editor, null);
+        AutoRestore.runEnded(runner);
+        WeakReference<Object> view = new WeakReference<>(editor);
+        editor = null;
+        assertCollected(view, "a view whose state is not kept");
+    }
+
+    @Test
+    void anEndedRunnerIsNotKeptAlive() throws Exception {
+        newRun();
+        Object runner = new Object();
+        AutoRestore.runStarting(runner, new Editor(), null);
+        AutoRestore.runEnded(runner);
+        WeakReference<Object> ended = new WeakReference<>(runner);
+        runner = null;
+        assertCollected(ended, "an ended runner");
+    }
+
+    @Test
+    void appsThatRunManyTimesDoNotAccumulateTheirClosedViews() throws Exception {
+        newRun();
+        Editor first = new Editor();
+        AutoRestore.runStarting(null, first, null);
+        List<WeakReference<Object>> views = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            Object runner = new Object();
+            Editor view = new Editor();
+            AutoRestore.runStarting(runner, view, null);
+            AutoRestore.runEnded(runner);
+            views.add(new WeakReference<>(view));
+        }
+        for (WeakReference<Object> later : views.subList(AutoRestore.MAX_RUNS, views.size())) {
+            assertCollected(later, "a view closed long ago");
+        }
+        first.text = "draft";
+        restart();
+        assertEquals(
+                AutoRestore.MAX_RUNS,
+                AutoRestore.read(session.resolve(SessionLayout.APP_STATE_FILE)).size());
+
+        newRun();
+        Editor restored = new Editor();
+        AutoRestore.runStarting(null, restored, null);
+        assertEquals("draft", restored.text);
+    }
+
+    private static void assertCollected(WeakReference<?> ref, String what) throws InterruptedException {
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (ref.get() != null && System.nanoTime() < deadline) {
+            System.gc();
+            Thread.sleep(5);
+        }
+        assertTrue(ref.get() == null, what + " is still reachable");
     }
 }
