@@ -1363,11 +1363,15 @@ final class StateMerger {
     private Object deserialize(byte[] bytes) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
             // The bytes come from a file: only JDK value classes (see StateCapture) may be created.
-            in.setObjectInputFilter(info -> info.serialClass() == null
-                    ? ObjectInputFilter.Status.UNDECIDED
-                    : StateCapture.isValueClass(info.serialClass())
-                            ? ObjectInputFilter.Status.ALLOWED
-                            : ObjectInputFilter.Status.REJECTED);
+            // No array larger than the bytes could hold either: a damaged length would allocate
+            // gigabytes.
+            in.setObjectInputFilter(info -> info.arrayLength() > Math.max(bytes.length, 1 << 16) || info.depth() > 20
+                    ? ObjectInputFilter.Status.REJECTED
+                    : info.serialClass() == null
+                            ? ObjectInputFilter.Status.UNDECIDED
+                            : StateCapture.isValueClass(info.serialClass())
+                                    ? ObjectInputFilter.Status.ALLOWED
+                                    : ObjectInputFilter.Status.REJECTED);
             return in.readObject();
         }
     }

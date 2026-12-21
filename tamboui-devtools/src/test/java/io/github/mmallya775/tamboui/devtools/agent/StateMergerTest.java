@@ -980,4 +980,31 @@ class StateMergerTest {
     void toolkitsRunnerIsInfrastructure() {
         assertTrue(StateCapture.isExcludedName("dev.tamboui.toolkit.app.ToolkitRunner"));
     }
+
+    @Test
+    void aSerializedValueClaimingAHugeArrayIsNotAllocated() {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        java.util.BitSet bits = new java.util.BitSet();
+        bits.set(0, 64 * 3); // a long[3] in its serial form
+        old.value = bits;
+        StateSnapshot last = snap(old);
+        for (StateSnapshot.Node n : last.nodes) {
+            if (n.kind == StateSnapshot.Kind.VALUE) {
+                byte[] b = n.bytes;
+                for (int i = 0; i + 4 <= b.length; i++) { // the array length, 3, before the longs
+                    if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 0 && b[i + 3] == 3 && i + 4 + 24 == b.length - 1) {
+                        b[i] = 0x7f;
+                        b[i + 1] = (byte) 0xff;
+                    }
+                }
+            }
+        }
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        assertTrue(allocated < 64L * 1024 * 1024, "allocated " + allocated);
+    }
 }

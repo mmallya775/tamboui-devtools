@@ -168,8 +168,13 @@ public final class DevState {
             return new HashMap<>();
         }
         try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(file))) {
-            // The file is a map of key to bytes: nothing else may be created while reading it.
+            long size = Files.size(file);
+            // The file is a map of key to bytes: nothing else may be created while reading it, and
+            // no array larger than the file (a damaged length would allocate gigabytes).
             in.setObjectInputFilter(info -> {
+                if (info.arrayLength() > Math.max(size, MIN_ARRAY_LIMIT) || info.depth() > 5) {
+                    return ObjectInputFilter.Status.REJECTED;
+                }
                 Class<?> type = info.serialClass();
                 if (type == null) {
                     return ObjectInputFilter.Status.UNDECIDED;
@@ -189,10 +194,13 @@ public final class DevState {
                 }
             }
             return map;
-        } catch (IOException | ClassNotFoundException | RuntimeException e) {
-            return new HashMap<>();
+        } catch (IOException | ClassNotFoundException | RuntimeException | OutOfMemoryError | StackOverflowError e) {
+            return new HashMap<>(); // a damaged file: start from the initial values
         }
     }
+
+    /** Arrays up to this length are allowed whatever the size of the bytes read. */
+    private static final long MIN_ARRAY_LIMIT = 1 << 16;
 
     private static void write(Path session, Map<String, byte[]> values) {
         Path file = session.resolve(SessionLayout.STATE_FILE);
@@ -236,8 +244,12 @@ public final class DevState {
     @SuppressWarnings("unchecked")
     private static <T> T deserialize(byte[] bytes) {
         try (ObjectInputStream in = new ContextObjectInputStream(new ByteArrayInputStream(bytes))) {
+            // Any class of the app may be in a value, but no array larger than its bytes could hold.
+            in.setObjectInputFilter(info -> info.arrayLength() > Math.max(bytes.length, MIN_ARRAY_LIMIT)
+                    ? ObjectInputFilter.Status.REJECTED
+                    : ObjectInputFilter.Status.UNDECIDED);
             return (T) in.readObject();
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | OutOfMemoryError | StackOverflowError e) {
             // Incompatible class change: start from the initial value.
             return null;
         }
