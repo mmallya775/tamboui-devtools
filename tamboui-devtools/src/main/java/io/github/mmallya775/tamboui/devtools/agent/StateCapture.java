@@ -41,6 +41,13 @@ final class StateCapture {
     /** Graphs larger than this are not captured at all (restoring them would not be quick). */
     static final int MAX_NODES = 250_000;
 
+    /** The state is too large, or takes too long, to be captured. */
+    static final class TooLarge extends RuntimeException {
+        TooLarge(String message) {
+            super(message);
+        }
+    }
+
     /** Class names (exact, or prefix when ending in '.') whose objects are infrastructure. */
     private static final List<String> EXCLUDED_NAMES = List.of(
             "dev.tamboui.tui.TuiRunner",
@@ -179,7 +186,7 @@ final class StateCapture {
     /**
      * Captures everything reachable from the roots.
      *
-     * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}
+     * @throws TooLarge if the graph is larger than {@link #MAX_NODES}
      */
     static StateCapture capture(List<?> roots) {
         return capture(roots, Long.MAX_VALUE / 2);
@@ -188,7 +195,7 @@ final class StateCapture {
     /**
      * Captures everything reachable from the roots, giving up after the time budget.
      *
-     * @throws IllegalStateException if the graph is larger than {@link #MAX_NODES}, or capturing it
+     * @throws TooLarge if the graph is larger than {@link #MAX_NODES}, or capturing it
      *     takes longer than the budget
      */
     static StateCapture capture(List<?> roots, long budgetNanos) {
@@ -244,8 +251,8 @@ final class StateCapture {
 
     private Object value(Object o) {
         if ((visited++ & 0xFFF) == 0 && System.nanoTime() - deadline > 0) {
-            throw new IllegalStateException("capturing the state took more than the time budget ("
-                    + snapshot.nodes.size() + " objects and " + visited + " values so far)");
+            throw new TooLarge("capturing the state took more than the time budget (" + snapshot.nodes.size()
+                    + " objects and " + visited + " values so far)");
         }
         if (isLeaf(o)) {
             return o;
@@ -258,7 +265,7 @@ final class StateCapture {
             return ref;
         }
         if (snapshot.nodes.size() >= MAX_NODES) {
-            throw new IllegalStateException("state graph has more than " + MAX_NODES + " objects");
+            throw new TooLarge("state graph has more than " + MAX_NODES + " objects");
         }
         Class<?> type = o.getClass();
         Kind kind = kindOf(type);
@@ -307,7 +314,7 @@ final class StateCapture {
                 case VALUE -> n.bytes = serialize(o);
                 case OPAQUE -> {}
             }
-        } catch (IllegalStateException e) {
+        } catch (TooLarge e) {
             throw e;
         } catch (Exception | LinkageError e) {
             // Changed concurrently, or not readable after all: never restore this one.

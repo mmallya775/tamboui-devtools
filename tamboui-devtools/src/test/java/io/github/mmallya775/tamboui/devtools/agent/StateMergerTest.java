@@ -434,7 +434,7 @@ class StateMergerTest {
         }
         Object[] root = head;
         assertThrows(
-                IllegalStateException.class, () -> StateCapture.capture(java.util.Collections.singletonList(root)));
+                StateCapture.TooLarge.class, () -> StateCapture.capture(java.util.Collections.singletonList(root)));
     }
 
     @Test

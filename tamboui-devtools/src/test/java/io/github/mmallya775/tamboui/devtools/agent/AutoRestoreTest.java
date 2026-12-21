@@ -121,6 +121,36 @@ class AutoRestoreTest {
         assertEquals("draft", editor2.text);
     }
 
+    static class Registry {
+        List<Object> items = new AbstractList<>() {
+            @Override
+            public Object get(int index) {
+                throw new IllegalStateException("registry closed");
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+        String text = "";
+    }
+
+    @Test
+    void anIllegalStateExceptionOfTheAppIsNotTakenForATooLargeState() throws Exception {
+        newRun();
+        Registry old = new Registry();
+        AutoRestore.runStarting(null, old, null);
+        old.text = "draft";
+        restart();
+        assertTrue(log.stream().noneMatch(l -> l.contains("transient")), log.toString());
+
+        newRun();
+        Registry fresh = new Registry();
+        AutoRestore.runStarting(null, fresh, null);
+        assertEquals("draft", fresh.text); // only the collection that can't be read is left out
+    }
+
     @Test
     void anUnreadableStateFileIsIgnoredAndDeleted() throws Exception {
         Files.write(session.resolve(SessionLayout.APP_STATE_FILE), new byte[] {'T', 'D', 'S', '1', 0, 0, 0, 1});

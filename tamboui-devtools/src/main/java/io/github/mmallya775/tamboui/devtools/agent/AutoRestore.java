@@ -135,7 +135,7 @@ public final class AutoRestore {
                     // Too large, or an error in the app's own code (a collection's iterator...). Keep the
                     // run calls aligned with the next run's, but never capture this one again.
                     ENTRIES.add(new Entry(runner, roots, null));
-                    log.info(t instanceof IllegalStateException e ? tooLarge(e) : "app state not captured: " + t);
+                    log.info(t instanceof StateCapture.TooLarge e ? tooLarge(e) : "app state not captured: " + t);
                     return;
                 }
                 ENTRIES.add(new Entry(runner, roots, now));
@@ -155,7 +155,7 @@ public final class AutoRestore {
         }
     }
 
-    private static String tooLarge(IllegalStateException e) {
+    private static String tooLarge(StateCapture.TooLarge e) {
         return "app state not kept across restarts: " + e.getMessage()
                 + "; mark fields holding large data transient to leave them out";
     }
@@ -224,7 +224,7 @@ public final class AutoRestore {
         }
         try {
             return StateCapture.capture(e.roots, captureBudgetNanos, e.identities).snapshot;
-        } catch (IllegalStateException tooLarge) {
+        } catch (StateCapture.TooLarge tooLarge) {
             log.info(tooLarge(tooLarge));
         } catch (Throwable t) {
             log.info("app state not captured: " + t);
