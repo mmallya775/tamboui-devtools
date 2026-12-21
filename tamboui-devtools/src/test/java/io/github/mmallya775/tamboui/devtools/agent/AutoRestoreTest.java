@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -83,6 +84,38 @@ class AutoRestoreTest {
 
         newRun();
         AutoRestore.runStarting(null, new Inbox(), null);
+        Editor editor2 = new Editor();
+        AutoRestore.runStarting(null, editor2, null);
+        assertEquals("draft", editor2.text);
+    }
+
+    /** An app collection with a bug: reading it throws an Error, not an exception. */
+    static class BrokenView {
+        List<Object> items = new AbstractList<>() {
+            @Override
+            public Object get(int index) {
+                throw new AssertionError("app bug");
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+    }
+
+    @Test
+    void anErrorWhileCapturingARunDoesNotShiftTheOthers() throws Exception {
+        newRun();
+        AutoRestore.runStarting(null, new BrokenView(), null);
+        Editor editor = new Editor();
+        AutoRestore.runStarting(null, editor, null);
+        editor.text = "draft";
+        assertTrue(log.stream().anyMatch(l -> l.contains("app bug")), log.toString());
+        restart();
+
+        newRun();
+        AutoRestore.runStarting(null, new Inbox(), null); // the bug is fixed in this run
         Editor editor2 = new Editor();
         AutoRestore.runStarting(null, editor2, null);
         assertEquals("draft", editor2.text);

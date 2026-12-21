@@ -131,10 +131,11 @@ public final class AutoRestore {
                 StateCapture now;
                 try {
                     now = StateCapture.capture(roots, captureBudgetNanos);
-                } catch (IllegalStateException e) {
-                    // Keep the run calls aligned with the next run's, but never capture this one again.
+                } catch (Throwable t) {
+                    // Too large, or an error in the app's own code (a collection's iterator...). Keep the
+                    // run calls aligned with the next run's, but never capture this one again.
                     ENTRIES.add(new Entry(runner, roots, null));
-                    log.info(tooLarge(e));
+                    log.info(t instanceof IllegalStateException e ? tooLarge(e) : "app state not captured: " + t);
                     return;
                 }
                 ENTRIES.add(new Entry(runner, roots, now));
