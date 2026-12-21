@@ -93,8 +93,9 @@ class DirectorySnapshotTest {
 
     @Test
     void aVeryDeepPathIsScanned() throws Exception {
+        // As deep as every OS allows: macOS limits a path to 1024 bytes (Linux: 4096).
         Path deep = dir;
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; deep.toString().length() < 900; i++) {
             deep = deep.resolve("directory-with-a-rather-long-name-" + i);
         }
         Files.createDirectories(deep);
