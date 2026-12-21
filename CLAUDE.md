@@ -307,6 +307,8 @@ most common edits to render code do exactly that: javac compiles each lambda to 
   per host and key, retargeted by later swaps, so code linked earlier and existing lambda objects
   (through a bridge method) run the newest body. Classes loaded later that call moved methods
   (an inner class first used after the swap) are rewritten by the transformer.
+- The first bridge of a moved method is kept for good and rewritten hosts get a new constant pool,
+  so that superseded companions can be unloaded and editing a moved method costs the host nothing.
 - Lambda methods are paired with the previous version by enclosing method, signature and code
   (line numbers ignored) and renamed to their JVM names, so javac renumbering can't make an old
   lambda object run another lambda's body. Ambiguous ones get fresh names: old objects keep the
@@ -368,6 +370,10 @@ Contributions are accepted under the project's [MIT license](LICENSE).
   classes (they change the nest attributes, which HotSpot can't redefine). Added fields might be
   done by keeping their values in a side table, rewriting field accesses in the companion.
 - Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
-- Every hot swap leaves ~30 KB of metaspace behind (the JVM keeps old class versions, and each
-  lambda call site links a new class), about 30 MB per 1,000 swaps (`tools/chaos.py --memory`);
-  the heap stays flat. A restart frees it.
+- Hot swaps use up some metaspace: 12-19 KB each over the first 500 (`tools/chaos.py --memory`).
+  Most of it is HotSpot's: plain body edits cost the same with a bare `redefineClasses`. It frees old class versions, but only ever adds to a
+  class's constant pool and copies the whole pool each time, and the freed copies are too small for
+  the next one. So a swap costs more the more *new* constants the class had since its start. It also
+  never unloads a lambda's class, and every lambda call site links a new one after a swap. Ours on
+  top: each private method or lambda added under a new name keeps one companion. A restart frees it
+  all, and the agent asks for one when metaspace or a constant pool runs out.

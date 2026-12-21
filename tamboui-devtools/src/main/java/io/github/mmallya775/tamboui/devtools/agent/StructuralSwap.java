@@ -161,10 +161,17 @@ final class StructuralSwap implements ClassFileTransformer {
         }
     }
 
+    /**
+     * Writes rewritten classes with a constant pool of only what they use. By default a rewritten host
+     * would keep the constants of the methods that moved, and the JVM, which only ever adds to a
+     * class's pool when it redefines the class, would copy those of every past version at each swap.
+     */
     private static ClassFile classFile(ClassLoader loader) {
-        return ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.defaultResolver()
-                .orElse(ClassHierarchyResolver.ofResourceParsing(loader))
-                .cached()));
+        return ClassFile.of(
+                ClassFile.ConstantPoolSharingOption.NEW_POOL,
+                ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.defaultResolver()
+                        .orElse(ClassHierarchyResolver.ofResourceParsing(loader))
+                        .cached()));
     }
 
     private History history(Class<?> c) {

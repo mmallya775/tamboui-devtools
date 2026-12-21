@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class HotSwapLinker {
 
-    /** A moved method: its call site, and a static bridge in a companion for lambda factories. */
+    /** A moved method: its call site, and a static bridge in its first companion for lambda factories. */
     private record Entry(MutableCallSite site, MethodHandle bridge) {}
 
     /**
@@ -151,10 +151,10 @@ public final class HotSwapLinker {
                 return () -> {};
             }
             return () -> {
+                // The bridge stays the first one, which calls through the site anyway. The JVM never
+                // unloads a lambda's class while its loader lives, and that class holds the bridge's
+                // companion: with a new bridge per swap, no superseded companion could ever go.
                 existing.site().setTarget(impl);
-                synchronized (ENTRIES) {
-                    byKey.put(key, new Entry(existing.site(), bridge));
-                }
                 MutableCallSite.syncAll(new MutableCallSite[] {existing.site()});
             };
         }
