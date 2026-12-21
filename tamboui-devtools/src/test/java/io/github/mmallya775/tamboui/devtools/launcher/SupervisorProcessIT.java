@@ -79,6 +79,38 @@ class SupervisorProcessIT {
     }
 
     @Test
+    void appThatHangsInShutdownEndsWhenTheSupervisorIsKilled() throws Exception {
+        start(app("Runtime.getRuntime().addShutdownHook(new Thread(() -> {"
+                + " try { Thread.sleep(60_000); } catch (InterruptedException e) { } }));"));
+        ProcessHandle app = awaitApp();
+        awaitStandby(); // the agent is up by then
+
+        // Nobody is left to kill the app once it hangs: it has to end by itself.
+        supervisor.destroyForcibly();
+        assertTrue(awaitExit(app, 15), "app left running");
+    }
+
+    @Test
+    void appStillBootingEndsWhenTheSupervisorIsKilled() throws Exception {
+        start(app(""));
+        ProcessHandle app = null;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (app == null) {
+            if (System.nanoTime() > deadline) {
+                fail("app did not start: " + Files.readString(project.resolve("supervisor.out")));
+            }
+            app = supervisor.children().findFirst().orElse(null);
+        }
+        // Killed before the agent runs: the app has another parent by the time the agent looks.
+        supervisor.destroyForcibly();
+        try {
+            assertTrue(awaitExit(app, 10), "app left running");
+        } finally {
+            app.destroyForcibly();
+        }
+    }
+
+    @Test
     void appCrashingAtStartIsNotRelaunchedInALoop() throws Exception {
         start("""
             package app;

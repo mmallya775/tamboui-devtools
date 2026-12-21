@@ -6,13 +6,14 @@ Runs `mvn tamboui-dev:run` on a temporary copy of examples/counter-app, presses 
 sources like a user, and reads the screen through a terminal emulator. Covers what unit tests
 cannot: the TTY hand-over, hot swap, the in-app badge, restart with DevState and with automatic
 state restore, terminal cleanup. A second suite edits the stylesheet of examples/css-app: a
-resource change, so a restart that must bring back the new styles and the selection.
+resource change, so a restart that must bring back the new styles and the selection. A third one
+kills the app and checks that the session gives the terminal back.
 
     pip install pyte
     mvn install                        # the example uses the installed plugin
-    python3 tools/tty_smoke_test.py [counter|css]
+    python3 tools/tty_smoke_test.py [counter|css|killed]
 """
-import os, sys
+import os, signal, sys
 
 sys.dont_write_bytecode = True  # no __pycache__ in tools/
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -114,5 +115,26 @@ def test_css(check):
         app.close()
 
 
+def test_killed(check):
+    """An app killed outright (kill -9, out of memory) can't put the terminal back; the session does,
+    or Ctrl+C would do nothing any more: in raw mode the terminal doesn't make it a signal."""
+    app = App("counter-app", "com.example.counter")
+    try:
+        app.wait_re(r"Count: 0", START_TIMEOUT, "the app to render")
+        os.kill(int(app.pids()[-1]), signal.SIGKILL)
+        app.wait_re(r"app exited with code 137", what="the session to notice")
+        check("killed: alternate screen left", b"\x1b[?1049l" in app.session.raw[-4000:])
+        app.edit("View.java", '"Counter"', '"Clicks"')
+        app.wait_re(r"Clicks", what="the app to start again after a change")
+        check("killed: a change starts the app again", True)
+        os.kill(int(app.pids()[-1]), signal.SIGKILL)
+        app.wait_re(r"app exited with code 137", what="the session to notice again")
+        app.session.send("\x03")
+        check("killed: Ctrl+C ends the session", app.session.finish(15) is not None, app.text())
+        check("killed: no process left behind", not app.session.leftovers())
+    finally:
+        app.close()
+
+
 if __name__ == "__main__":
-    run_suites({"counter": test_counter, "css": test_css}, sys.argv[1:])
+    run_suites({"counter": test_counter, "css": test_css, "killed": test_killed}, sys.argv[1:])
