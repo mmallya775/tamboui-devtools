@@ -131,6 +131,8 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   behind: replaced versions of the added methods are unloaded.
 - When the JVM runs out of metaspace, or of room in a class's constant pool, after very many hot
   swaps, the app restarts instead of silently keeping the old code.
+- A class file that an IDE or build was still writing could restart the app onto the half-written
+  class, where it stayed on an error screen. The agent now waits for the rest.
 
 ### Security
 
