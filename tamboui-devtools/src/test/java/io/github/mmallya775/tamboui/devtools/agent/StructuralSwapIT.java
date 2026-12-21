@@ -316,6 +316,21 @@ class StructuralSwapIT {
     }
 
     @Test
+    void classLoadedWhilePreparingTheSwapIsLinkedToTheNewMethods() throws Exception {
+        // Checking what the new lambda may access loads In, before the swap is applied; In must still
+        // be linked to the new helper it calls.
+        start(view(HANDLER + """
+            private class In { String go() { return "in"; } }
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            private class In { String go() { return helper() + "!"; } }
+            private String helper() { return "in"; }
+            public String render() { java.util.function.Supplier<String> s = () -> new In().go(); return s.get() + " v2"; }
+            """), "in! v2 | h");
+    }
+
+    @Test
     void classLoadedAfterTheSwapThatCannotBeLinkedRestarts() throws Exception {
         // A serializable method reference to a moved method can't be rewritten. The class must not
         // load as compiled (its first use would fail with a linkage error): the app restarts.

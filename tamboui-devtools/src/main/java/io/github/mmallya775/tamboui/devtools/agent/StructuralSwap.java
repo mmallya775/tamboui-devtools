@@ -55,6 +55,10 @@ final class StructuralSwap implements ClassFileTransformer {
     private final Map<String, Optional<Path>> locations = new ConcurrentHashMap<>();
     private final Consumer<String> restart;
     private volatile Map<String, List<MovedMethod>> moved = Map.of();
+    /** Set while {@link #prepare} has published moved methods it may still take back. */
+    private volatile boolean preparing;
+    /** A class was linked to moved methods while {@link #preparing}. */
+    private volatile boolean linkedWhilePreparing;
 
     /**
      * @param classesDirs the app's compiled-class directories
@@ -97,6 +101,9 @@ final class StructuralSwap implements ClassFileTransformer {
         try {
             History h = History.loaded(classfileBuffer);
             if (rewritten != null) {
+                if (preparing) {
+                    linkedWhilePreparing = true;
+                }
                 h = new History(rewritten, h.lastBytes(), h.renames(), h.lambdaNamesUsed());
                 log.info("linked " + className + " to methods added by hot swap");
             }
@@ -172,38 +179,52 @@ final class StructuralSwap implements ClassFileTransformer {
         List<HotSwapLinker.Pending> pending = new ArrayList<>();
         Map<Class<?>, History> nextHistories = new HashMap<>();
         List<String> notes = new ArrayList<>();
-        for (Map.Entry<Class<?>, byte[]> e : changed.entrySet()) {
-            Class<?> c = e.getKey();
-            byte[] compiled = e.getValue();
-            ClassFile cf = classFile(c.getClassLoader());
-            Analysis a = analyses.get(c);
-            byte[] bytes;
-            if (a == null || a.sameShape()) {
-                byte[] rewritten = SwapPlanner.rewriteReferences(compiled, index, cf);
-                bytes = rewritten != null ? rewritten : compiled;
-                if (rewritten != null) {
-                    checkLinkable(c);
-                }
-            } else {
-                checkLinkable(c);
-                String companionName = a.host() + "$$TambouiDev" + COMPANIONS.incrementAndGet();
-                Built built = SwapPlanner.build(a, index, CompanionAccess.reflective(c), companionName, cf);
-                bytes = built.hostBytes();
-                if (built.companionBytes() != null) {
-                    pending.addAll(defineCompanion(c, built));
-                }
-                notes.add(describe(a));
-            }
-            definitions.add(new ClassDefinition(c, bytes));
-            if (a != null) {
-                nextHistories.put(c, new History(bytes, compiled, a.renames(), a.lambdaNamesUsed()));
-            }
-        }
-        // Published now, not on commit: as soon as the JVM has redefined the classes, the app may run
-        // the new code and load a class calling a moved method, which the transformer must rewrite.
-        // New methods are linkable already (HotSwapLinker.prepare).
+        // Published before anything else: building the companion loads classes it refers to (access
+        // checks), and as soon as the JVM has redefined the classes, the app may run the new code and
+        // load a class calling a moved method. The transformer must rewrite all of them. New methods
+        // are linkable already (HotSwapLinker.prepare).
         Map<String, List<MovedMethod>> previousMoved = moved;
+        linkedWhilePreparing = false;
+        preparing = true;
         moved = Map.copyOf(nextMoved);
+        try {
+            for (Map.Entry<Class<?>, byte[]> e : changed.entrySet()) {
+                Class<?> c = e.getKey();
+                byte[] compiled = e.getValue();
+                ClassFile cf = classFile(c.getClassLoader());
+                Analysis a = analyses.get(c);
+                byte[] bytes;
+                if (a == null || a.sameShape()) {
+                    byte[] rewritten = SwapPlanner.rewriteReferences(compiled, index, cf);
+                    bytes = rewritten != null ? rewritten : compiled;
+                    if (rewritten != null) {
+                        checkLinkable(c);
+                    }
+                } else {
+                    checkLinkable(c);
+                    String companionName = a.host() + "$$TambouiDev" + COMPANIONS.incrementAndGet();
+                    Built built = SwapPlanner.build(a, index, CompanionAccess.reflective(c), companionName, cf);
+                    bytes = built.hostBytes();
+                    if (built.companionBytes() != null) {
+                        pending.addAll(defineCompanion(c, built));
+                    }
+                    notes.add(describe(a));
+                }
+                definitions.add(new ClassDefinition(c, bytes));
+                if (a != null) {
+                    nextHistories.put(c, new History(bytes, compiled, a.renames(), a.lambdaNamesUsed()));
+                }
+            }
+        } catch (RuntimeException | LinkageError e) {
+            moved = previousMoved;
+            if (linkedWhilePreparing) {
+                // A class loaded meanwhile calls methods that won't exist: only a restart fixes it.
+                throw new Refusal(e.getMessage() + ", and classes were already linked to its new methods", false);
+            }
+            throw e;
+        } finally {
+            preparing = false;
+        }
         Runnable rollback = () -> moved = previousMoved;
         Runnable commit = () -> {
             pending.forEach(HotSwapLinker.Pending::commit);
