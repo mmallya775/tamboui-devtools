@@ -6,6 +6,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -39,6 +40,13 @@ public final class AutoRestore {
      */
     static final long DEFAULT_BUDGET_NANOS = 250_000_000L;
 
+    /**
+     * Run calls whose state is kept. An app that calls {@code run} again and again (a dialog, a menu
+     * loop) would otherwise keep the objects of every closed screen alive and save them all at a
+     * restart; the next run starts at its first call again, so only the first ones matter.
+     */
+    static final int MAX_RUNS = 16;
+
     static volatile long captureBudgetNanos = DEFAULT_BUDGET_NANOS;
 
     private static volatile boolean enabled;
@@ -48,11 +56,19 @@ public final class AutoRestore {
     /** One per {@code run} call in this JVM, in call order. */
     private static final List<Entry> ENTRIES = new ArrayList<>();
 
+    /** The previous run's state per run call; null elements were restored and are no longer needed. */
     private static List<Saved> previous;
 
-    /** A run call; {@code base} is null when its state could not be captured (then it is not kept). */
+    private static boolean tooManyRunsLogged;
+
+    /**
+     * A run call. When its state could not be captured {@code base} is null, and it only keeps the
+     * position of the call.
+     */
     private static final class Entry {
-        final Object runner;
+        /** Weak: only compared with, and a closed runner would keep its terminal and buffers. */
+        final WeakReference<Object> runner;
+
         final List<Object> roots;
         final StateSnapshot base;
         /** The objects captured in {@link #base}, so the last state can be matched with it by identity. */
@@ -63,8 +79,8 @@ public final class AutoRestore {
         StateSnapshot last;
 
         Entry(Object runner, List<Object> roots, StateCapture base) {
-            this.runner = runner;
-            this.roots = roots;
+            this.runner = new WeakReference<>(runner);
+            this.roots = base == null ? List.of() : roots;
             this.base = base == null ? null : base.snapshot;
             this.identities = base == null ? null : base.identities();
         }
@@ -104,21 +120,31 @@ public final class AutoRestore {
                 long start = System.nanoTime();
                 List<Object> roots = Arrays.asList(handler, renderer);
                 int index = ENTRIES.size();
+                if (index >= MAX_RUNS) {
+                    if (!tooManyRunsLogged) {
+                        tooManyRunsLogged = true;
+                        log.info("the app has called run() more than " + MAX_RUNS
+                                + " times: the state of further calls is not kept across restarts");
+                    }
+                    return;
+                }
                 StateCapture now;
                 try {
                     now = StateCapture.capture(roots, captureBudgetNanos);
-                } catch (IllegalStateException e) {
-                    // Keep the run calls aligned with the next run's, but never capture this one again.
+                } catch (Throwable t) {
+                    // Too large, or an error in the app's own code (a collection's iterator...). Keep the
+                    // run calls aligned with the next run's, but never capture this one again.
                     ENTRIES.add(new Entry(runner, roots, null));
-                    log.info(tooLarge(e));
+                    log.info(t instanceof IllegalStateException e ? tooLarge(e) : "app state not captured: " + t);
                     return;
                 }
                 ENTRIES.add(new Entry(runner, roots, now));
                 List<Saved> saved = previous();
-                if (index >= saved.size() || saved.get(index).last() == null) {
+                // Taken out: the two snapshots are several times as large as the app's state itself.
+                Saved s = index < saved.size() ? saved.set(index, null) : null;
+                if (s == null || s.last() == null) {
                     return;
                 }
-                Saved s = saved.get(index);
                 int restored = StateMerger.merge(now, s.base(), s.last(), loaderOf(handler, renderer));
                 log.info("restored " + restored + " value(s) of the previous run's state ("
                         + now.snapshot.nodes.size() + " objects, " + (System.nanoTime() - start) / 1_000_000
@@ -183,7 +209,7 @@ public final class AutoRestore {
         synchronized (AutoRestore.class) {
             for (int i = ENTRIES.size() - 1; i >= 0; i--) {
                 Entry e = ENTRIES.get(i);
-                if (e.runner == runner && !e.ended) {
+                if (e.runner.refersTo(runner) && !e.ended) {
                     e.ended = true;
                     e.last = captureLast(e);
                     return;
@@ -231,21 +257,25 @@ public final class AutoRestore {
 
     static void write(Path file, List<Saved> saved) throws IOException {
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
-            out.writeInt(MAGIC);
-            out.writeInt(saved.size());
-            for (Saved s : saved) {
-                out.writeBoolean(s.base() != null);
-                if (s.base() != null) {
-                    s.base().write(out);
-                }
-                out.writeBoolean(s.last() != null);
-                if (s.last() != null) {
-                    s.last().write(out);
+        try {
+            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
+                out.writeInt(MAGIC);
+                out.writeInt(saved.size());
+                for (Saved s : saved) {
+                    out.writeBoolean(s.base() != null);
+                    if (s.base() != null) {
+                        s.base().write(out);
+                    }
+                    out.writeBoolean(s.last() != null);
+                    if (s.last() != null) {
+                        s.last().write(out);
+                    }
                 }
             }
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp); // only there when it failed, e.g. on a full disk
         }
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     static List<Saved> read(Path file) throws IOException {
@@ -269,5 +299,6 @@ public final class AutoRestore {
         enabled = false;
         ENTRIES.clear();
         previous = null;
+        tooManyRunsLogged = false;
     }
 }
