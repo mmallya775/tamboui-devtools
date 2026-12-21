@@ -67,8 +67,10 @@ public final class DevConfig {
         this.sessionDir = (b.sessionDir != null ? b.sessionDir : classesDir.resolveSibling("tamboui-dev"))
                 .toAbsolutePath()
                 .normalize();
+        // A path is resolved here like every other path, not against the app's working directory
+        // (where the child process would look for it); a bare name is left to the PATH lookup.
         this.javaExecutable = b.javaExecutable != null
-                ? b.javaExecutable
+                ? (b.javaExecutable.getParent() != null ? b.javaExecutable.toAbsolutePath() : b.javaExecutable)
                 : Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java");
         this.environment = Map.copyOf(b.environment);
         this.hotswap = b.hotswap;
