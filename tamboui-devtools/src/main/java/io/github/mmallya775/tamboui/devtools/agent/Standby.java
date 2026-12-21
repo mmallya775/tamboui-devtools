@@ -305,7 +305,7 @@ final class Standby {
         }
     }
 
-    private static Map<String, String> settings() {
+    static Map<String, String> settings() {
         Map<String, String> map = new HashMap<>();
         Properties props = System.getProperties();
         for (String key : props.stringPropertyNames()) {
@@ -313,6 +313,9 @@ final class Standby {
         }
         // Set lazily by the JDK itself, the first time the default time zone is needed.
         map.remove("property user.timezone");
+        // Set by the macOS launcher from the main class name once premain has run: the same in
+        // every run, not a setting the app changed.
+        map.remove("property apple.awt.application.name");
         map.put("default locale", Locale.getDefault().toLanguageTag());
         map.put("default time zone", TimeZone.getDefault().getID());
         return map;
