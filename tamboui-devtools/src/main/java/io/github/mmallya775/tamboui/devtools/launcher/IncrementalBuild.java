@@ -51,6 +51,8 @@ final class IncrementalBuild {
     private final Set<Path> failed = new LinkedHashSet<>();
     /** Classes javac produced from each source during this session. */
     private final Map<Path, Set<String>> origins = new HashMap<>();
+    /** Sources that annotation processors generated during this session, with what they came from. */
+    private final Map<Path, Set<Path>> generatedFrom = new HashMap<>();
     /** Classes directory of each class in staging, from the source javac compiled it from. */
     private final Map<String, Path> routes = new HashMap<>();
 
@@ -135,6 +137,7 @@ final class IncrementalBuild {
         }
 
         SourceCompiler.Result result = compiler.compile(List.copyOf(batch), clean(staging));
+        generatedFrom.putAll(result.generated());
         Set<String> stale = Set.of();
         if (result.success()) {
             route(result.outputs());
@@ -148,6 +151,7 @@ final class IncrementalBuild {
             if (!dependents.isEmpty() || !stale.isEmpty()) {
                 batch.addAll(dependents);
                 result = compiler.compile(List.copyOf(batch), clean(staging), stale);
+                generatedFrom.putAll(result.generated());
                 if (result.success()) {
                     route(result.outputs());
                 }
@@ -251,9 +255,10 @@ final class IncrementalBuild {
     }
 
     /**
-     * Deletes the classes compiled from a deleted source.
+     * Deletes the classes compiled from a deleted source, and what annotation processors generated
+     * from it alone.
      *
-     * @return their internal names
+     * @return the internal names of the deleted classes
      */
     private Set<String> deleteClassesOf(Path source) throws IOException {
         Set<String> deleted = publishedClassesOf(source, Set.of());
@@ -261,7 +266,19 @@ final class IncrementalBuild {
         for (String name : deleted) {
             deleteWithEmptyParents(classesDir.resolve(name + ".class"), classesDir);
         }
-        origins.remove(source.toAbsolutePath().normalize());
+        Path key = source.toAbsolutePath().normalize();
+        origins.remove(key);
+        List<Path> orphans = new ArrayList<>();
+        generatedFrom.forEach((file, from) -> {
+            if (from.remove(key) && from.isEmpty()) {
+                orphans.add(file);
+            }
+        });
+        for (Path orphan : orphans) {
+            generatedFrom.remove(orphan);
+            Files.deleteIfExists(orphan);
+            deleted.addAll(deleteClassesOf(orphan)); // other sources may be generated from it in turn
+        }
         return deleted;
     }
 

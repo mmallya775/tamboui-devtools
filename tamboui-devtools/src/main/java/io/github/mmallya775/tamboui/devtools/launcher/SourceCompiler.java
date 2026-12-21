@@ -39,11 +39,18 @@ final class SourceCompiler {
      * @param firstError one-line summary of the first error, or null
      * @param report     full diagnostics text
      * @param outputs    internal names of the classes javac wrote, by the source they came from
+     * @param generated  source files that annotation processors wrote, each with the sources it was
+     *                   generated from (as far as the processor says so)
      */
-    record Result(boolean success, String firstError, String report, Map<Path, Set<String>> outputs) {
+    record Result(
+            boolean success,
+            String firstError,
+            String report,
+            Map<Path, Set<String>> outputs,
+            Map<Path, Set<Path>> generated) {
 
         Result(boolean success, String firstError, String report) {
-            this(success, firstError, report, Map.of());
+            this(success, firstError, report, Map.of(), Map.of());
         }
     }
 
@@ -118,18 +125,19 @@ final class SourceCompiler {
                     .findFirst()
                     .map(SourceCompiler::summary)
                     .orElse(ok ? null : "javac failed");
-            return new Result(ok, first, report, files.outputs());
+            return new Result(ok, first, report, files.outputs(), files.generated());
         }
     }
 
     /**
-     * Records which source each class file comes from (javac passes it as the "sibling"), and
-     * hides classes from the classpath.
+     * Records which source each class file comes from (javac passes it as the "sibling") and what
+     * annotation processors generated from which source, and hides classes from the classpath.
      */
     private static final class RecordingFileManager extends ForwardingJavaFileManager<StandardJavaFileManager> {
 
         private final Set<String> hiddenBinaryNames;
         private final Map<Path, Set<String>> outputs = new HashMap<>();
+        private final Map<Path, Set<Path>> generated = new HashMap<>();
 
         RecordingFileManager(StandardJavaFileManager standard, Set<String> hidden) {
             super(standard);
@@ -141,18 +149,48 @@ final class SourceCompiler {
         public JavaFileObject getJavaFileForOutput(
                 Location location, String className, JavaFileObject.Kind kind, FileObject sibling) throws IOException {
             if (kind == JavaFileObject.Kind.CLASS && sibling != null) {
-                try {
-                    // The URI keeps the path the source was given by; asPath resolves symbolic
-                    // links (macOS: /var → /private/var), so it wouldn't match the watched roots.
-                    Path source = "file".equals(sibling.toUri().getScheme())
-                            ? Path.of(sibling.toUri())
-                            : fileManager.asPath(sibling).toAbsolutePath().normalize();
+                Path source = onDisk(sibling);
+                if (source != null) {
                     outputs.computeIfAbsent(source, k -> new LinkedHashSet<>()).add(className.replace('.', '/'));
-                } catch (UnsupportedOperationException | IllegalArgumentException e) {
-                    // not a file on disk
                 }
             }
             return super.getJavaFileForOutput(location, className, kind, sibling);
+        }
+
+        /** What annotation processors create goes through here, with every source it depends on. */
+        @Override
+        public JavaFileObject getJavaFileForOutputForOriginatingFiles(
+                Location location, String className, JavaFileObject.Kind kind, FileObject... originatingFiles)
+                throws IOException {
+            JavaFileObject file = getJavaFileForOutput(
+                    location, className, kind, originatingFiles.length > 0 ? originatingFiles[0] : null);
+            Path path = kind == JavaFileObject.Kind.SOURCE ? onDisk(file) : null;
+            if (path != null) {
+                Set<Path> from = new HashSet<>();
+                for (FileObject original : originatingFiles) {
+                    Path source = onDisk(original);
+                    if (source != null) {
+                        from.add(source);
+                    }
+                }
+                if (!from.isEmpty()) {
+                    generated.put(path, from);
+                }
+            }
+            return file;
+        }
+
+        /** The file's path, or null if it is not a file on disk. */
+        private Path onDisk(FileObject file) {
+            try {
+                // The URI keeps the path the source was given by; asPath resolves symbolic
+                // links (macOS: /var → /private/var), so it wouldn't match the watched roots.
+                return "file".equals(file.toUri().getScheme())
+                        ? Path.of(file.toUri())
+                        : fileManager.asPath(file).toAbsolutePath().normalize();
+            } catch (UnsupportedOperationException | IllegalArgumentException e) {
+                return null;
+            }
         }
 
         @Override
@@ -175,6 +213,10 @@ final class SourceCompiler {
 
         Map<Path, Set<String>> outputs() {
             return Map.copyOf(outputs);
+        }
+
+        Map<Path, Set<Path>> generated() {
+            return Map.copyOf(generated);
         }
     }
 
