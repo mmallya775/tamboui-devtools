@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -70,6 +71,15 @@ class SwapFuzzIT {
             }
         }
         assertEquals(List.of(), failures);
+    }
+
+    /** The agent's own watcher sees some classes of an edit before the others, as on a busy machine. */
+    @Test
+    void classesArrivingOneByOne() throws Exception {
+        for (long seed : List.of(7L, 9L)) {
+            SwapFuzz.Result r = new SwapFuzz(tmp.resolve("slow-" + seed), true, 400).runCase(seed, 5);
+            assertNull(r.failure(), "seed " + seed + ": " + r.failure());
+        }
     }
 
     private static SwapFuzzProgram.Feature feature(SwapFuzzProgram.Kind kind, int id, int variant, int value) {
