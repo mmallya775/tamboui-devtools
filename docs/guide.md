@@ -277,6 +277,13 @@ the clock) differ each run and are not overwritten.
   (millions of list elements, a big array) would slow every restart. It is then not kept at all,
   and `dev.log` says "app state not kept across restarts: capturing the state took more than the
   time budget …". Mark fields holding large data `transient` to leave them out.
+- The state of `TuiRunner.run` calls after the 16th *(unreleased)*, in an app that calls it again
+  and again (a menu loop, dialogs with their own runner).
+
+If the app adds something to a kept collection on every run after the loop has started (a "started"
+line in a history, a listener object registered on the first frame), each restart adds one more, as
+the restored collection already holds the earlier ones. Add it before calling `run`, or make the
+field `transient`.
 
 Values kept with `DevState` are restored by `DevState` first; the automatic restore then treats
 them as what the code produced. A restore that fails is skipped and logged to `dev.log` (look for

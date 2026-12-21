@@ -234,6 +234,9 @@ edits win over old runtime values. All writes are planned first and applied at t
 - Keep it fast: capture ~1 ms and restore ~5-25 ms for typical apps (logged in `dev.log`). A
   capture gives up after 250 ms (`AutoRestore.DEFAULT_BUDGET_NANOS`) or 250,000 objects and logs
   that the state wasn't kept.
+- Hold nothing in the app JVM that the next capture doesn't need: the previous run's snapshots are
+  dropped once merged (they are several times the size of the app's state), runners and the
+  objects of the base are held weakly, and only the first `AutoRestore.MAX_RUNS` run calls are kept.
 - `app-state.bin` starts with a format version (`AutoRestore.MAGIC`, now `TDS3`); files of another
   version are ignored. Change the magic whenever the binary format changes.
 - Saved bytes are untrusted input. Java-serialized values in `app-state.bin` are read with a
