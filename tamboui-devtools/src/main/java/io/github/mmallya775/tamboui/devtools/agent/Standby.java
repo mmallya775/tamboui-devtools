@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -84,7 +85,7 @@ final class Standby {
             link = Link.connect(Integer.parseInt(parts[0]), parts[1]);
         } catch (IOException | RuntimeException e) {
             log.info("standby could not reach the supervisor: " + e);
-            Runtime.getRuntime().halt(1);
+            end(1);
             return;
         }
         long sourcePid = parts.length > 2 ? Long.parseLong(parts[2]) : -1;
@@ -100,7 +101,7 @@ final class Standby {
             if (failure != null) {
                 log.info("standby refused: " + failure);
                 link.send("refused " + failure);
-                Runtime.getRuntime().halt(1);
+                end(1);
             }
             if (!link.released()) {
                 // The probe (whose output is checked, never released) prepares from whatever finished
@@ -321,6 +322,24 @@ final class Standby {
         return map;
     }
 
+    /**
+     * Ends this JVM without running shutdown hooks: nothing of the app ran, and a library's hook might
+     * print. Only temporary files are deleted as in a normal exit. Libraries unpack native code into
+     * them in static initializers (JLine does), so every unused standby would leave some behind.
+     */
+    private static void end(int status) {
+        try {
+            // Accessible through the --add-opens the supervisor passes.
+            Method delete = Class.forName("java.io.DeleteOnExitHook").getDeclaredMethod("runHooks");
+            delete.setAccessible(true);
+            delete.invoke(null);
+        } catch (Throwable t) {
+            // another JDK: the files stay
+        } finally {
+            Runtime.getRuntime().halt(status);
+        }
+    }
+
     private static void sleep(long millis) {
         try {
             Thread.sleep(millis);
@@ -402,7 +421,7 @@ final class Standby {
             }
             if (release.getCount() > 0) {
                 // Discarded, or the supervisor is gone: nothing of the app ran, nothing to clean up.
-                Runtime.getRuntime().halt(0);
+                end(0);
             }
         }
 
@@ -416,7 +435,7 @@ final class Standby {
                 out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
                 out.flush();
             } catch (IOException e) {
-                Runtime.getRuntime().halt(0);
+                end(0);
             }
         }
 

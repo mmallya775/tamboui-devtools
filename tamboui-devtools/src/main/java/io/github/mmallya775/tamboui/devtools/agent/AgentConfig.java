@@ -19,6 +19,7 @@ import java.util.Properties;
  * @param restartOnResourceChange whether a changed non-class file restarts the app
  * @param overlay                 whether to draw the status badge into the app
  * @param restoreState            whether to carry the app's objects across restarts automatically
+ * @param supervisorPid           process id of the supervisor, or -1 if unknown
  */
 record AgentConfig(
         Path session,
@@ -26,7 +27,8 @@ record AgentConfig(
         boolean hotswap,
         boolean restartOnResourceChange,
         boolean overlay,
-        boolean restoreState) {
+        boolean restoreState,
+        long supervisorPid) {
 
     static AgentConfig load(Path session) throws IOException {
         Properties p = new Properties();
@@ -44,6 +46,7 @@ record AgentConfig(
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_HOTSWAP, "true")),
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTART_ON_RESOURCE_CHANGE, "true")),
                 Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_OVERLAY, "true")),
-                Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTORE_STATE, "true")));
+                Boolean.parseBoolean(p.getProperty(SessionLayout.KEY_RESTORE_STATE, "true")),
+                Long.parseLong(p.getProperty(SessionLayout.KEY_SUPERVISOR_PID, "-1")));
     }
 }

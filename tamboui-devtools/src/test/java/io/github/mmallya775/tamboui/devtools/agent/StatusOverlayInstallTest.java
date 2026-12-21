@@ -34,7 +34,7 @@ class StatusOverlayInstallTest {
 
     @Test
     void theBadgeIsInstalledOnceAndDrawnIntoTheAppsFrames() throws Exception {
-        AgentConfig config = new AgentConfig(session, List.of(), true, true, true, true);
+        AgentConfig config = new AgentConfig(session, List.of(), true, true, true, true, -1);
         List<String> logged = new ArrayList<>();
         ScreenBackend screen = new ScreenBackend();
         try (TuiRunner runner = TuiRunner.create(TuiConfig.builder()
@@ -85,7 +85,7 @@ class StatusOverlayInstallTest {
     void somethingThatIsNotARunnerKeepsTheCurrentHooks() {
         List<String> logged = new ArrayList<>();
         UiHooks current = new UiHooks() {};
-        AgentConfig config = new AgentConfig(session, List.of(), true, true, true, true);
+        AgentConfig config = new AgentConfig(session, List.of(), true, true, true, true, -1);
 
         assertSame(current, UiHooks.install("not a runner", config, logged::add, current));
         assertTrue(logged.getFirst().startsWith("status overlay unavailable"), logged.toString());

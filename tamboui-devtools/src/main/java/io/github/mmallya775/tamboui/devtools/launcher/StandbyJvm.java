@@ -46,8 +46,17 @@ final class StandbyJvm implements AutoCloseable {
     private volatile boolean enabled = true;
     private volatile Boolean probed;
     private Waiting waiting;
+    /** The newest call of {@link #prepare} not handled yet. */
+    private volatile Request pending;
+    /** Whether a thread is starting a standby (it handles {@link #pending} too). */
+    private boolean starting;
+    /** Counts {@link #discard()} calls: a standby being started during one must not be used. */
+    private int discards;
     /** Every standby process not released (yet), including those still starting. */
     private final List<Process> unreleased = new ArrayList<>();
+
+    /** What {@link #prepare} was asked for. */
+    private record Request(List<String> command, Function<List<String>, ProcessBuilder> builder, long sourcePid) {}
 
     /** A standby process and its connection. */
     private static final class Waiting {
@@ -98,7 +107,8 @@ final class StandbyJvm implements AutoCloseable {
     }
 
     /**
-     * Starts the next standby in the background, unless one is waiting already.
+     * Starts the next standby in the background, unless one is waiting already. While one is being
+     * started, only the newest call is remembered.
      *
      * @param command   the app's command line (java, its options, main class, arguments)
      * @param builder   makes a process builder for a command, with the app's directory and environment
@@ -112,33 +122,67 @@ final class StandbyJvm implements AutoCloseable {
             if (waiting != null && waiting.process.isAlive()) {
                 return;
             }
+            pending = new Request(command, builder, sourcePid);
+            if (starting) {
+                return; // picked up once the standby being started is there
+            }
+            starting = true;
         }
-        Thread.ofPlatform().daemon().name("tamboui-dev-standby").start(() -> {
-            try {
-                awaitStartup(sourcePid);
-                if (probed == null && !probe(command, builder)) {
-                    return;
-                }
-                Waiting next = start(command, builder, sourcePid, false);
-                if (next == null) {
-                    return;
-                }
+        Thread.ofPlatform().daemon().name("tamboui-dev-standby").start(this::startPending);
+    }
+
+    /**
+     * Starts the standby asked for last. One at a time: restarts and resource changes can come
+     * faster than a standby starts, and JVMs starting side by side would not only pile up, they
+     * could also be taken for each other when they connect.
+     */
+    private void startPending() {
+        try {
+            while (true) {
+                Request request;
+                int discardsBefore;
                 synchronized (this) {
-                    if (!enabled || (waiting != null && waiting.process.isAlive())) {
-                        discard(next);
+                    request = pending;
+                    pending = null;
+                    if (request == null || !enabled || (waiting != null && waiting.process.isAlive())) {
+                        starting = false;
                         return;
                     }
-                    if (waiting != null) {
-                        discard(waiting); // it died: only its connection and files are left
+                    discardsBefore = discards;
+                }
+                awaitStartup(request.sourcePid);
+                if (pending != null) {
+                    continue; // the app was restarted meanwhile: follow the new run
+                }
+                if (probed == null && !probe(request.command, request.builder)) {
+                    return; // turned off
+                }
+                Waiting next = start(request.command, request.builder, request.sourcePid, false);
+                if (next == null) {
+                    return; // turned off
+                }
+                boolean usable;
+                Waiting dead = null;
+                synchronized (this) {
+                    usable = enabled && discards == discardsBefore;
+                    if (usable) {
+                        dead = waiting;
+                        waiting = next;
                     }
-                    waiting = next;
+                }
+                if (dead != null) {
+                    discard(dead);
+                }
+                if (!usable) {
+                    discard(next);
+                    continue;
                 }
                 log.info("standby JVM started (pid " + next.process.pid() + ")");
                 watch(next);
-            } catch (IOException | RuntimeException e) {
-                disable("could not start a standby JVM: " + e);
             }
-        });
+        } catch (IOException | RuntimeException e) {
+            disable("could not start a standby JVM: " + e);
+        }
     }
 
     /**
@@ -150,7 +194,7 @@ final class StandbyJvm implements AutoCloseable {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STARTUP_MAX_MILLIS);
         long lastSize = -1;
         long quietSince = System.nanoTime();
-        while (System.nanoTime() < deadline && enabled) {
+        while (System.nanoTime() < deadline && enabled && pending == null) {
             long size;
             try {
                 size = Files.size(classInitLog);
@@ -192,7 +236,7 @@ final class StandbyJvm implements AutoCloseable {
             return null;
         }
         if (!w.process.isAlive()) {
-            discard(w);
+            discard(w); // its connection and files
             return null;
         }
         String outcome;
@@ -230,8 +274,12 @@ final class StandbyJvm implements AutoCloseable {
         return w.process;
     }
 
-    /** Throws the waiting standby away, e.g. because a resource it may have read changed. */
+    /**
+     * Throws the standby away, waiting or still starting, e.g. because a resource it may have read
+     * changed.
+     */
     synchronized void discard() {
+        discards++;
         if (waiting != null) {
             discard(waiting);
             waiting = null;
