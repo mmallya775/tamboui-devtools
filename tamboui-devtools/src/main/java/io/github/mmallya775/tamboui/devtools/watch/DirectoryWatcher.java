@@ -13,10 +13,14 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -38,12 +42,21 @@ public final class DirectoryWatcher implements AutoCloseable {
      */
     private static final long POLLING_SCAN_MILLIS = 300;
 
+    /**
+     * @param key     the watch; the same object for two paths of one directory
+     * @param fileKey identifies the directory itself (null on Windows): a path can be given to
+     *                another directory while the watch of the first one stays valid
+     */
+    record Registration(WatchKey key, Object fileKey) {}
+
     private final List<Path> roots;
     private final Duration debounce;
     private final Consumer<List<FileChange>> listener;
     private final Consumer<Throwable> onError;
     private final WatchService watchService;
-    private final Map<Path, WatchKey> registered = new HashMap<>();
+    /** Every directory in the trees that is being watched. */
+    final Map<Path, Registration> registered = new HashMap<>();
+
     private final Thread thread;
     private final long fallbackScanMillis;
     private volatile boolean running = true;
@@ -152,10 +165,13 @@ public final class DirectoryWatcher implements AutoCloseable {
         }
     }
 
-    private void registerAll() {
+    void registerAll() {
         // A deleted directory's key is cancelled: forget it, so a directory created again at the
         // same path is registered again instead of being left to the slow fallback scan.
-        registered.values().removeIf(key -> !key.isValid());
+        registered.values().removeIf(r -> !r.key().isValid());
+        Set<Path> present = new HashSet<>();
+        List<WatchKey> dropped = new ArrayList<>();
+        boolean complete = true;
         for (Path root : roots) {
             if (!Files.isDirectory(root)) {
                 continue;
@@ -165,7 +181,8 @@ public final class DirectoryWatcher implements AutoCloseable {
                         root, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
                             @Override
                             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                                register(dir);
+                                present.add(dir);
+                                register(dir, attrs.fileKey(), dropped);
                                 return FileVisitResult.CONTINUE;
                             }
 
@@ -180,13 +197,30 @@ public final class DirectoryWatcher implements AutoCloseable {
                             }
                         });
             } catch (IOException | RuntimeException e) {
-                // retried on next scan
+                complete = false; // retried on next scan
+            }
+        }
+        // The OS goes on watching a directory that was renamed or moved out of the trees, so its key
+        // stays valid: without this, every such move would leave an entry behind for the whole
+        // session, and a move out of the trees also a watch in the kernel (limited per user).
+        if (complete) {
+            registered
+                    .entrySet()
+                    .removeIf(e -> !present.contains(e.getKey())
+                            && dropped.add(e.getValue().key()));
+        }
+        for (WatchKey key : dropped) {
+            // The same key may also stand for another path: the directory's new name.
+            if (registered.values().stream().noneMatch(r -> r.key() == key)) {
+                key.cancel();
             }
         }
     }
 
-    private void register(Path dir) {
-        if (registered.containsKey(dir)) {
+    /** @param dropped receives the watch of another directory that was at this path before */
+    private void register(Path dir, Object fileKey, List<WatchKey> dropped) {
+        Registration known = registered.get(dir);
+        if (known != null && Objects.equals(known.fileKey(), fileKey)) {
             return;
         }
         try {
@@ -195,7 +229,10 @@ public final class DirectoryWatcher implements AutoCloseable {
                     StandardWatchEventKinds.ENTRY_CREATE,
                     StandardWatchEventKinds.ENTRY_MODIFY,
                     StandardWatchEventKinds.ENTRY_DELETE);
-            registered.put(dir, key);
+            registered.put(dir, new Registration(key, fileKey));
+            if (known != null) {
+                dropped.add(known.key());
+            }
         } catch (IOException e) {
             // directory vanished; the fallback scan still covers it
         }
