@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +52,13 @@ class StructuralSwapTest {
         // The JVM never unloads the class it makes for a lambda while the app's class loader lives, so
         // that class must not hold the companion of a later swap: every swap would leave one behind.
         assertEquals("collected", probe("companionOfASupersededLambda", VIEW_WITHOUT_LAMBDA));
+    }
+
+    @Test
+    void constantsOfMovedMethodsStayOutOfTheHost() throws Exception {
+        // Redefining a class only ever adds to its constant pool in the JVM, which copies the whole pool
+        // each time. What only the companion uses must not make the host's pool grow.
+        assertEquals("same host", probe("hostAfterAnEditOfAMovedLambda", VIEW_WITHOUT_LAMBDA));
     }
 
     private static final String VIEW_WITHOUT_LAMBDA = """
@@ -118,6 +126,15 @@ class StructuralSwapTest {
                 Thread.sleep(20);
             }
             return second.get() == null ? "collected" : "still reachable";
+        }
+
+        static String hostAfterAnEditOfAMovedLambda(
+                Path classes, Path src, ProtectionDomain pd, Function<byte[], Class<?>> define) throws Exception {
+            StructuralSwap structural = new StructuralSwap(List.of(classes), m -> {}, r -> {});
+            Class<?> view = load(structural, classes, pd, define);
+            byte[] first = swapLambda(structural, view, classes, src, 1);
+            byte[] second = swapLambda(structural, view, classes, src, 2);
+            return Arrays.equals(first, second) ? "same host" : "another host";
         }
 
         private static Class<?> load(
