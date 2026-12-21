@@ -119,6 +119,13 @@ public class RunMojo extends AbstractMojo {
     private boolean fastStartup;
 
     /**
+     * Keep the next app JVM started and prepared while the app runs, so a restart only has to load
+     * the app's own classes. Costs one idle JVM. Not available on Windows.
+     */
+    @Parameter(property = "tamboui.standby", defaultValue = "true")
+    private boolean standby;
+
+    /**
      * javac {@code --release} for recompiled sources. Defaults to what maven-compiler-plugin uses
      * (its configuration or the {@code maven.compiler.release} property).
      */
@@ -233,7 +240,8 @@ public class RunMojo extends AbstractMojo {
                     .restartOnResourceChange(restartOnResourceChange)
                     .overlay(overlay)
                     .restoreState(restoreState)
-                    .fastStartup(fastStartup);
+                    .fastStartup(fastStartup)
+                    .standby(standby);
         } catch (Exception e) {
             throw new MojoExecutionException("Cannot resolve the project classpath", e);
         }

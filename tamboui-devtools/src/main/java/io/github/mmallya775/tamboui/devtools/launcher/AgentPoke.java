@@ -30,7 +30,8 @@ public final class AgentPoke {
                 socket.getInputStream().read(); // wait until the agent has handled it
                 return true;
             }
-        } catch (IOException | NumberFormatException e) {
+        } catch (IOException | IllegalArgumentException e) {
+            // not a number, or not a port: no agent to reach (NumberFormatException included)
             return false;
         }
     }

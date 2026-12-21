@@ -5,11 +5,16 @@ import java.io.UncheckedIOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -54,10 +59,6 @@ final class IncrementalBuild {
         this.staging = config.sessionDir.resolve("staging");
     }
 
-    /**
-     * Compiles a throwaway class in the background, so that javac's classes are loaded and
-     * JIT-compiled before the first real save instead of during it.
-     */
     /**
      * Compiles a throwaway class in the background, so the first real compile doesn't pay for
      * loading javac (and any annotation processors).
@@ -363,9 +364,16 @@ final class IncrementalBuild {
         if (names != null) {
             Charset charset = sourceCharset();
             for (Path source : javaFiles()) {
+                byte[] text;
+                try {
+                    text = Files.readAllBytes(source);
+                } catch (IOException e) {
+                    // Unreadable (another user's file) or gone since the listing: javac couldn't
+                    // compile it either, and it must not fail the build of the saved files.
+                    continue;
+                }
                 // Decoded leniently: a byte the charset can't map only matters if it is in a name.
-                if (names.matcher(new String(Files.readAllBytes(source), charset))
-                        .find()) {
+                if (names.matcher(new String(text, charset)).find()) {
                     result.add(source);
                 }
             }
@@ -427,14 +435,33 @@ final class IncrementalBuild {
         }
     }
 
+    /**
+     * The sources in the source roots, following linked folders as the watcher does (a change saved
+     * there is compiled, so its users there must be found too). A folder that can't be read, or a
+     * link back up the tree, is skipped.
+     */
     private List<Path> javaFiles() throws IOException {
         List<Path> files = new ArrayList<>();
         for (Path dir : config.allSourceDirs()) {
-            for (Path p : allFiles(dir)) {
-                if (p.getFileName().toString().endsWith(".java")) {
-                    files.add(p);
-                }
+            if (!Files.isDirectory(dir)) {
+                continue;
             }
+            Files.walkFileTree(
+                    dir, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                            if (attrs.isRegularFile()
+                                    && file.getFileName().toString().endsWith(".java")) {
+                                files.add(file);
+                            }
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult visitFileFailed(Path file, IOException e) {
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
         }
         return files;
     }

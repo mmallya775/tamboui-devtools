@@ -1,6 +1,7 @@
 package io.github.mmallya775.tamboui.devtools.launcher;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,7 +38,15 @@ public final class DevLauncher {
             System.exit(2);
             return;
         }
-        int exit = new DevSession(config, System.err).run();
+        int exit;
+        try {
+            exit = new DevSession(config, System.err).run();
+        } catch (IOException e) {
+            // A session that can't start (another one running, no such java, a session directory
+            // that can't be written): the message says it, a stack trace would only bury it.
+            System.err.println("error: " + e.getMessage());
+            exit = 1;
+        }
         System.exit(exit);
     }
 
@@ -79,6 +88,7 @@ public final class DevLauncher {
                 case "--no-restore-state" -> b.restoreState(false);
                 case "--no-resource-restart" -> b.restartOnResourceChange(false);
                 case "--no-fast-startup" -> b.fastStartup(false);
+                case "--no-standby" -> b.standby(false);
                 default -> throw new IllegalArgumentException("unknown option " + a);
             }
         }
@@ -155,6 +165,7 @@ public final class DevLauncher {
               --no-restore-state        do not carry the app's state across restarts
               --no-resource-restart     do not restart when resources change
               --no-fast-startup         do not add startup-oriented JVM flags
+              --no-standby              do not keep the next app JVM prepared for restarts
             """;
     }
 }

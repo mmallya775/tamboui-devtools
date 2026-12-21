@@ -1,0 +1,28 @@
+/* Rewritten by tools/chaos.py. */
+
+$accent: cyan;
+
+Panel {
+    border-type: rounded;
+    border-color: $accent;
+}
+
+.title {
+    color: $accent;
+    text-style: bold;
+}
+
+ListElement {
+    border-type: rounded;
+}
+
+ListElement-item:selected {
+    color: black;
+    background: $accent;
+}
+
+/* CHAOS-CSS-BEGIN */
+.cssmark {
+    color: green;
+}
+/* CHAOS-CSS-END */

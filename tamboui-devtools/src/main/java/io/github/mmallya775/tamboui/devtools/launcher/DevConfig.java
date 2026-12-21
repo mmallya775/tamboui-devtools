@@ -43,6 +43,7 @@ public final class DevConfig {
     final boolean overlay;
     final boolean restoreState;
     final boolean fastStartup;
+    final boolean standby;
     /** The app module first, then the other modules whose sources are compiled on save. */
     final List<Module> modules;
 
@@ -66,8 +67,10 @@ public final class DevConfig {
         this.sessionDir = (b.sessionDir != null ? b.sessionDir : classesDir.resolveSibling("tamboui-dev"))
                 .toAbsolutePath()
                 .normalize();
+        // A path is resolved here like every other path, not against the app's working directory
+        // (where the child process would look for it); a bare name is left to the PATH lookup.
         this.javaExecutable = b.javaExecutable != null
-                ? b.javaExecutable
+                ? (b.javaExecutable.getParent() != null ? b.javaExecutable.toAbsolutePath() : b.javaExecutable)
                 : Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java");
         this.environment = Map.copyOf(b.environment);
         this.hotswap = b.hotswap;
@@ -75,6 +78,8 @@ public final class DevConfig {
         this.overlay = b.overlay;
         this.restoreState = b.restoreState;
         this.fastStartup = b.fastStartup;
+        // Untested there, and Process.destroy() skips shutdown hooks, so a standby could outlive the session.
+        this.standby = b.standby && !isWindows();
         List<Module> all = new ArrayList<>();
         all.add(new Module(sourceDirs, resourceDirs, classesDir));
         for (Module m : b.modules) {
@@ -146,6 +151,7 @@ public final class DevConfig {
         private boolean overlay = true;
         private boolean restoreState = true;
         private boolean fastStartup = true;
+        private boolean standby = true;
         private final List<Module> modules = new ArrayList<>();
 
         private Builder() {}
@@ -286,6 +292,16 @@ public final class DevConfig {
         /** @param v use JVM flags that favour startup time (default true) @return this */
         public Builder fastStartup(boolean v) {
             fastStartup = v;
+            return this;
+        }
+
+        /**
+         * @param v keep the next app JVM started and prepared ahead of a restart (default true;
+         *          always off on Windows)
+         * @return this
+         */
+        public Builder standby(boolean v) {
+            standby = v;
             return this;
         }
 

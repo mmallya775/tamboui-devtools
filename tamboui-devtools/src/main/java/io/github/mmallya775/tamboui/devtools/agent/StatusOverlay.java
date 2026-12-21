@@ -53,6 +53,10 @@ final class StatusOverlay implements PostRenderProcessor, UiHooks {
         return new StatusOverlay(statusFile);
     }
 
+    Path statusFileForTesting() {
+        return statusFile;
+    }
+
     static synchronized UiHooks install(Object runnerObject, AgentConfig config, AgentLogger log) throws Exception {
         if (instance == null) {
             instance = new StatusOverlay(config.session().resolve(SessionLayout.STATUS_FILE));

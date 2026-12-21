@@ -61,6 +61,12 @@ public final class DevAgent {
             log.info("cannot read session config, agent disabled: " + e);
             return;
         }
+        // Before anything can load TuiRunner: a standby JVM initializes it ahead of time.
+        inst.addTransformer(new TuiRunnerTransformer(log));
+        String standby = System.getProperty(SessionLayout.STANDBY_PROPERTY);
+        if (standby != null) {
+            Standby.await(standby, config, inst, log); // returns once this JVM is to run the app
+        }
         exitWithSupervisor();
         // The callback runs inside class loading (a transformer): restart from another thread.
         StructuralSwap structural = new StructuralSwap(
@@ -75,7 +81,6 @@ public final class DevAgent {
         FinalFields.setLogger(log);
         LinkageProblems.setLogger(log);
         AutoRestore.install(session, config.restoreState(), log);
-        inst.addTransformer(new TuiRunnerTransformer(log));
         RunnerRegistry.onRegister(DevAgent::runnerStarted);
 
         DirectoryWatcher watcher;
@@ -113,6 +118,7 @@ public final class DevAgent {
                             }
                         },
                         "tamboui-dev-agent-shutdown"));
+        Standby.recordSettings(session, log);
         log.info("agent ready (hotswap=" + config.hotswap() + ", pid="
                 + ProcessHandle.current().pid() + ")");
     }
@@ -139,6 +145,7 @@ public final class DevAgent {
 
     static void runnerStarted(Object runner) {
         log.info("TuiRunner started");
+        Standby.checkSettings(config.session(), log);
         if (config.overlay()) {
             ui = UiHooks.install(runner, config, log, ui);
         }
@@ -204,6 +211,7 @@ public final class DevAgent {
             return;
         }
         log.info("restarting: " + reason);
+        Standby.checkSettings(config.session(), log);
         try {
             Files.writeString(config.session().resolve(SessionLayout.RESTART_MARKER), reason);
         } catch (IOException e) {
