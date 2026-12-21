@@ -108,6 +108,22 @@ class StandbyIT {
     }
 
     @Test
+    void aStandbyJvmThatDiedLeavesNoFilesBehind() throws Exception {
+        start("", Map.of());
+        await("v1");
+        long dead = Long.parseLong(awaitStandby(", (\\d+) classes\\)"));
+        Path classInitLog = config.sessionDir().resolve(SessionLayout.classInitLog(dead));
+        assertTrue(Files.exists(classInitLog), "no class-init log of the standby");
+        ProcessHandle.of(dead).orElseThrow().destroyForcibly(); // short of memory, say
+        assertTrue(awaitGone(dead));
+
+        editGreeter("static String extra = \"v2\";", "return extra;");
+        String[] v2 = await("v2");
+        assertNotEquals(Long.toString(dead), v2[0]);
+        assertTrue(Files.notExists(classInitLog), "the dead standby's class-init log is still there");
+    }
+
+    @Test
     void staticInitializersSeeSettingsTheAppMadeAtStartup() throws Exception {
         // The app sets a property before using the library, whose static initializer reads it. Run
         // ahead of time, before main, that initializer would see no property.

@@ -57,15 +57,25 @@ final class TamboUiBridge {
             }
             Field lastError = TuiRunner.class.getDeclaredField("lastError");
             lastError.setAccessible(true);
-            lastError.set(runnerObject, null);
             inError.setBoolean(runnerObject, false);
+            // The exception is let go on the render thread only: it may be drawing the error screen
+            // right now, and would end the app with a NullPointerException.
+            Runnable forget = () -> {
+                try {
+                    if (!inError.getBoolean(runnerObject)) {
+                        lastError.set(runnerObject, null);
+                    }
+                } catch (IllegalAccessException e) {
+                    // kept until the next error
+                }
+            };
             // The run loop is most likely blocked waiting for an event inside its error-screen loop,
-            // which takes one more event before it sees the flag. That event is used up there
-            // (redrawing an error that is gone), so feed it one: the repaint that follows then
-            // reaches the normal loop instead of waiting for the next key press.
+            // which takes one more event before it sees the flag, and ignores it. So queue the task
+            // twice: the second one, and the repaint that follows, reach the normal loop.
             try {
                 TuiRunner runner = (TuiRunner) runnerObject;
-                runner.dispatch(resizeEvent(runner));
+                runner.runOnRenderThread(forget);
+                runner.runOnRenderThread(forget);
             } catch (LinkageError e) {
                 LinkageProblems.report("repaint after hot swap", e);
             }

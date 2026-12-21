@@ -267,7 +267,7 @@ class StateFuzzTest {
                 base = roundTrip(start.snapshot);
                 old.b = 1;
                 last = roundTrip(StateCapture.capture(List.of(old), budget, start.identities()).snapshot);
-            } catch (IllegalStateException tooLarge) {
+            } catch (StateCapture.TooLarge tooLarge) {
                 long ms = (System.nanoTime() - started) / 1_000_000;
                 assertTrue(ms < 3 * budget / 1_000_000 + 500, "shape " + shape + " gave up after " + ms + " ms");
                 continue;
