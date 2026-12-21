@@ -371,9 +371,10 @@ Contributions are accepted under the project's [MIT license](LICENSE).
   done by keeping their values in a side table, rewriting field accesses in the companion.
 - Methods moved to a companion are invisible to debuggers (breakpoints don't trigger).
 - Hot swaps use up some metaspace: 12-19 KB each over the first 500 (`tools/chaos.py --memory`).
-  Most of it is HotSpot's: plain body edits cost the same with a bare `redefineClasses`. It frees old class versions, but only ever adds to a
-  class's constant pool and copies the whole pool each time, and the freed copies are too small for
-  the next one. So a swap costs more the more *new* constants the class had since its start. It also
-  never unloads a lambda's class, and every lambda call site links a new one after a swap. Ours on
-  top: each private method or lambda added under a new name keeps one companion. A restart frees it
-  all, and the agent asks for one when metaspace or a constant pool runs out.
+  Most of it is HotSpot's: plain body edits cost the same with a bare `redefineClasses`. It frees
+  old class versions, but only ever adds to a class's constant pool and copies the whole pool each
+  time, and the freed copies are too small for the next one. So a swap costs more the more *new*
+  constants the class had since its start. It also never unloads a lambda's class, and every lambda
+  call site links a new one after a swap. Ours on top: each private method or lambda added under a
+  new name keeps one companion. A restart frees it all, and the agent asks for one when metaspace or
+  a constant pool runs out.
