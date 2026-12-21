@@ -13,6 +13,9 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -159,6 +162,33 @@ class IncrementalCompileTest {
 
         assertFalse(Files.exists(classes.resolve("p/Extra.class")), "class of the deleted file left behind");
         assertTrue(status().startsWith("ERROR") && status().contains("View.java"), status());
+    }
+
+    @Test
+    void renamingPackagesLeavesNoEmptyDirectories() throws Exception {
+        write("p/Keep.java", "package p; public class Keep { }");
+        write("p/q0/x/A.java", "package p.q0.x; public class A { static class N { } }");
+        save("p/Keep.java", "p/q0/x/A.java");
+        Path empty = Files.createDirectories(classes.resolve("not/ours"));
+
+        for (int i = 1; i <= 3; i++) {
+            Path old = Path.of("p/q" + (i - 1) + "/x/A.java");
+            Files.delete(src.resolve(old));
+            write("p/q" + i + "/x/A.java", "package p.q" + i + ".x; public class A { static class N { } }");
+            session.onSourcesChanged(List.of(
+                    new FileChange(src, old, FileChange.Kind.REMOVED),
+                    new FileChange(src, Path.of("p/q" + i + "/x/A.java"), FileChange.Kind.ADDED)));
+            assertTrue(status().startsWith("OK"), status());
+        }
+
+        // each would cost a directory watch in the app's JVM, for as long as target/ lives
+        try (Stream<Path> files = Files.list(classes.resolve("p"))) {
+            assertEquals(
+                    Set.of("Keep.class", "q3"),
+                    files.map(f -> f.getFileName().toString()).collect(Collectors.toSet()));
+        }
+        assertTrue(Files.exists(classes.resolve("p/q3/x/A$N.class")));
+        assertTrue(Files.exists(empty), "a directory no class was deleted from");
     }
 
     @Test

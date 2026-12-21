@@ -58,7 +58,7 @@ class ResourceSyncTest {
 
         Files.delete(res.resolve("styles/dark/app.tcss"));
         change(res, "styles/dark/app.tcss", FileChange.Kind.REMOVED);
-        assertFalse(Files.exists(classes.resolve("styles/dark/app.tcss")));
+        assertFalse(Files.exists(classes.resolve("styles")), "empty directories left behind");
     }
 
     @Test

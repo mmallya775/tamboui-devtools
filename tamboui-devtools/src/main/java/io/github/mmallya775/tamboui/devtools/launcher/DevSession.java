@@ -476,7 +476,7 @@ public final class DevSession {
         Path target = classesDir.resolve(change.relative());
         try {
             if (change.kind() == FileChange.Kind.REMOVED) {
-                Files.deleteIfExists(target);
+                IncrementalBuild.deleteWithEmptyParents(target, classesDir);
             } else {
                 Files.createDirectories(target.getParent());
                 Files.copy(change.path(), target, StandardCopyOption.REPLACE_EXISTING);

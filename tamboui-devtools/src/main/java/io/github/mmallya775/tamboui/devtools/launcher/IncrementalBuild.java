@@ -8,6 +8,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -159,7 +160,13 @@ final class IncrementalBuild {
         failed.clear();
         publish();
         for (String name : stale) {
-            Files.deleteIfExists(publishedFile(name));
+            Path file = publishedFile(name);
+            for (Path classesDir : config.allClassesDirs()) {
+                if (file.startsWith(classesDir)) {
+                    deleteWithEmptyParents(file, classesDir);
+                    break;
+                }
+            }
         }
         remember(result.outputs());
         return new Outcome(result, List.copyOf(batch));
@@ -252,10 +259,31 @@ final class IncrementalBuild {
         Set<String> deleted = publishedClassesOf(source, Set.of());
         Path classesDir = moduleOf(source.toAbsolutePath().normalize()).classesDir();
         for (String name : deleted) {
-            Files.deleteIfExists(classesDir.resolve(name + ".class"));
+            deleteWithEmptyParents(classesDir.resolve(name + ".class"), classesDir);
         }
         origins.remove(source.toAbsolutePath().normalize());
         return deleted;
+    }
+
+    /**
+     * Deletes a file from a classes directory, and the directories this leaves empty: otherwise
+     * every renamed or deleted package would stay there, and be watched by the app's agent, until
+     * the next clean build.
+     */
+    static void deleteWithEmptyParents(Path file, Path classesDir) throws IOException {
+        Files.deleteIfExists(file);
+        Path dir = file.getParent();
+        while (dir != null && dir.startsWith(classesDir) && !dir.equals(classesDir)) {
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                return; // a linked folder is not ours to remove
+            }
+            try {
+                Files.delete(dir);
+            } catch (IOException e) {
+                return; // still in use
+            }
+            dir = dir.getParent();
+        }
     }
 
     private void remember(Map<Path, Set<String>> outputs) {
