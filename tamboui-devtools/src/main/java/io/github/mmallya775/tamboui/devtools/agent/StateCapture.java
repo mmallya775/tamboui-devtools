@@ -45,7 +45,6 @@ final class StateCapture {
     private static final List<String> EXCLUDED_NAMES = List.of(
             "dev.tamboui.tui.TuiRunner",
             "dev.tamboui.tui.InlineTuiRunner",
-            "dev.tamboui.toolkit.app.ToolkitRunner",
             "dev.tamboui.tui.RenderClock",
             "dev.tamboui.tui.bindings.",
             "dev.tamboui.terminal.",

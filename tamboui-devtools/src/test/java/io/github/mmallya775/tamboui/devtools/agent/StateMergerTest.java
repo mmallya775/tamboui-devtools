@@ -999,11 +999,6 @@ class StateMergerTest {
     }
 
     @Test
-    void toolkitsRunnerIsInfrastructure() {
-        assertTrue(StateCapture.isExcludedName("dev.tamboui.toolkit.app.ToolkitRunner"));
-    }
-
-    @Test
     void aSerializedValueClaimingAHugeArrayIsNotAllocated() {
         Holder old = new Holder();
         StateSnapshot base = snap(old);
