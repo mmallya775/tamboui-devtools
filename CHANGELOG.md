@@ -111,6 +111,18 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   `OutOfMemoryError`; it now starts from the initial values.
 - `DevState` save failures printed over the app and dropped every other value; each value is now
   saved on its own and failures go to `dev.log`.
+- The app no longer holds the previous run's saved state in memory after restoring it (about three
+  times the size of the app's own state), and an app that calls `TuiRunner.run` many times no longer
+  keeps every closed screen alive: the state of the first 16 calls is kept across restarts.
+- An error thrown by an app collection while its state was captured shifted the saved state of later
+  `TuiRunner.run` calls to the wrong call.
+- A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
+- A fix saved while the error screen was being drawn could end the app with a
+  `NullPointerException`.
+- An exception the app creates once and throws from every frame got a longer stack trace with each
+  frame after a hot swap; the agent now stops at 1,024 frames, the JVM's own default.
+- An app that loads plugins or scripts from ever new places no longer leaves an entry for each in
+  the agent, and a standby JVM that died no longer leaves its log in the session directory.
 
 ### Security
 
