@@ -91,6 +91,9 @@ public final class SessionLayout {
     public static final String KEY_OVERLAY = "overlay";
     public static final String KEY_RESTORE_STATE = "restoreState";
 
+    /** Process id of the supervisor; the app ends when that process does. */
+    public static final String KEY_SUPERVISOR_PID = "supervisorPid";
+
     private SessionLayout() {}
 
     /**

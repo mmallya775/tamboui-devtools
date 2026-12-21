@@ -120,6 +120,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       ClassApi.java                   class fingerprint / references (class-file API)
       SourceCompiler.java             javax.tools wrapper; which source produced which class;
                                       processors on the classpath that javac won't run
+      TerminalModes.java              saves the terminal's modes, restores them after a failed run
       SessionLock.java                one session per session directory
       JavaRuntime.java                JetBrains Runtime → -XX:+AllowEnhancedClassRedefinition;
                                       JDK 26+ → --enable-final-field-mutation
@@ -191,7 +192,8 @@ docs/guide.md                         user guide
    `-Xlog:class+init` file). It never loads a class from a classes directory (it refuses if one
    gets loaded), touches nothing of the agent before its release, only loads classes when the app
    changed system properties, locale or time zone at run time, and halts when its connection to
-   the supervisor closes. The first one of a session is a probe whose output goes to a file: a JVM
+   the supervisor closes, deleting the temporary files libraries unpacked. The supervisor starts
+   them one at a time (they connect to the same port). The first one of a session is a probe whose output goes to a file: a JVM
    that prints at startup would print over the app, so then there is none. `tamboui.standby=false`
    turns it off; Windows, non-HotSpot JVMs and options that clash in two JVMs (debug ports, other
    agents, log files) never get one.
@@ -200,8 +202,9 @@ At session start, before the first launch, the supervisor starts a warm-up compi
 loaded when the first save comes. When compiles run annotation processors, it waits for it (at
 most 5 s): processors load into the supervisor's JVM, and JDK warnings they trigger must be
 printed before the app owns the terminal. The agent, for its part, exits when the supervisor
-process goes away (`ProcessHandle.parent().onExit()`), so a killed supervisor never leaves the
-app holding the terminal.
+process goes away (`supervisorPid` in `session.properties`, since a dead supervisor is no longer
+the parent), so a killed supervisor never leaves the app holding the terminal. When the app is the
+one that is killed, `TerminalModes` in the supervisor puts the terminal back.
 
 ## Automatic state restore
 

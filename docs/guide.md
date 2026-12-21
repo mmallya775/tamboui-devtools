@@ -346,7 +346,7 @@ line. `mvn tamboui-dev:help -Ddetail` lists them all *(unreleased: 0.1.0 has no 
 | `overlay` | `tamboui.overlay` | `true` | Draw the status badge |
 | `restoreState` | `tamboui.restoreState` | `true` | [Restore the app's state](#state-across-restarts) after a restart |
 | `fastStartup` | `tamboui.fastStartup` | `true` | Add `-XX:TieredStopAtLevel=1 -Xshare:auto` for faster restarts |
-| `standby` | `tamboui.standby` | `true` | Keep the next app JVM started, with its library classes ready, so a restart takes about half as long. Costs one idle JVM; never on Windows, on non-HotSpot JVMs, or with JVM options two JVMs can't share (debug ports, other agents, log files) |
+| `standby` | `tamboui.standby` | `true` | Keep the next app JVM started, with its library classes ready, so a restart takes about half as long. Costs one idle JVM (about 90 MB for a small app); never on Windows, on non-HotSpot JVMs, or with JVM options two JVMs can't share (debug ports, other agents, log files) |
 | `release` | `tamboui.release` | from maven-compiler-plugin | `--release` used when recompiling |
 | `compilerArgs` | | | Extra `javac` options, added to those of maven-compiler-plugin |
 | `encoding` | | from maven-compiler-plugin, else `project.build.sourceEncoding`, else UTF-8 | Source encoding used when recompiling |

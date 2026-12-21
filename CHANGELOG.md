@@ -121,6 +121,15 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   arrays are not kept.
 - An `IllegalStateException` of an app collection no longer drops the whole state as "too large".
 - A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
+- Restarting faster than a standby JVM starts piled up standby JVMs, and could make the session take
+  one for another. A standby still starting when a resource changed was used although it might have
+  read the old one.
+- Every session, and every resource edit, left an unpacked native library of JLine in the system's
+  temporary directory (14 KB each, from unused standby JVMs).
+- After the app was killed (`kill -9`, out of memory), the terminal stayed in raw mode and Ctrl+C
+  could not end the session. Stopping Maven could leave the alternate screen on.
+- The app no longer lives on when Maven is killed while the app is booting or hangs in a shutdown
+  hook, and stopping Maven during a restart no longer starts the app once more.
 - A fix saved while the error screen was being drawn could end the app with a
   `NullPointerException`.
 - An exception the app creates once and throws from every frame got a longer stack trace with each

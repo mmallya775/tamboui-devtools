@@ -125,6 +125,61 @@ class DevSessionIT {
         assertFalse(Files.exists(config.sessionDir().resolve(SessionLayout.AGENT_PORT_FILE)), "stale agent.port");
     }
 
+    @Test
+    void stoppingTheSessionDuringARestartStartsNoOtherApp() throws Exception {
+        Path src = project.resolve("src/main/java");
+        Path classes = project.resolve("target/classes");
+        Javac.compile(src, classes, "app.Greeter", greeter("return \"v1\";"));
+        // Slow to shut down, so that the session is stopped while the restart is going on.
+        Javac.compile(
+                src,
+                classes,
+                "app.Main",
+                MAIN.replace(
+                        "Path out =",
+                        "Runtime.getRuntime().addShutdownHook(new Thread(() -> {"
+                                + " try { Thread.sleep(1_000); } catch (InterruptedException e) { } })); Path out ="));
+        DevConfig config = DevConfig.builder()
+                .mainClass("app.Main")
+                .classesDir(classes)
+                .runtimeClasspath(List.of(classes, Path.of("target/classes")))
+                .sourceDirs(List.of(src))
+                .workingDir(project)
+                .build();
+        DevSession devSession = new DevSession(config, new PrintStream(new ByteArrayOutputStream(), true));
+        Thread run = Thread.ofPlatform().start(() -> {
+            try {
+                devSession.run();
+            } catch (Exception e) {
+                // interrupted below
+            }
+        });
+        try {
+            String pid = await("v1")[0];
+            Files.writeString(
+                    src.resolve("app/Greeter.java"),
+                    "package app;\npublic class Greeter {\n static String extra = \"v2\";\n"
+                            + " public static String message() { return extra; }\n}\n");
+            awaitFile(config.sessionDir().resolve(SessionLayout.RESTART_MARKER), "");
+
+            devSession.shutDown(); // what the JVM's shutdown hook does
+
+            assertFalse(
+                    ProcessHandle.of(Long.parseLong(pid))
+                            .map(ProcessHandle::isAlive)
+                            .orElse(false),
+                    "app left");
+            // Time for a wrong relaunch, which the ending JVM would leave behind.
+            Thread.sleep(500);
+            String log = Files.readString(config.sessionDir().resolve(SessionLayout.LOG_FILE));
+            assertEquals(1, log.split("app started", -1).length - 1, log);
+        } finally {
+            Files.writeString(project.resolve("stop"), "");
+            run.interrupt();
+            run.join(20_000);
+        }
+    }
+
     private static String greeter(String body) {
         return "package app;\npublic class Greeter {\n public static String message() { " + body + " }\n}\n";
     }
