@@ -52,6 +52,7 @@ public final class DevSession {
     private StandbyJvm standby;
     private volatile List<String> lastCommand;
     private boolean resourcesChanged;
+    private TerminalModes terminal;
     /** Held while starting the app and recording it in {@link #process}. */
     private final Object launching = new Object();
     /** This JVM is being stopped: no app may be started any more. */
@@ -110,6 +111,7 @@ public final class DevSession {
     private int runLocked() throws IOException, InterruptedException {
         Path agentJar = AgentJarLocator.locate(config.sessionDir);
         Thread killChild = new Thread(this::shutDown, "tamboui-dev-shutdown");
+        terminal = TerminalModes.save();
         Runtime.getRuntime().addShutdownHook(killChild);
 
         List<Path> watched = new ArrayList<>();
@@ -216,6 +218,7 @@ public final class DevSession {
                 standby.prepare(command, this::processBuilder, started.pid());
             }
             int exitCode = started.waitFor();
+            terminal.restore(exitCode); // before anything is printed
             keepClassInitLog(started.pid());
             return exitCode;
         } finally {
@@ -545,6 +548,9 @@ public final class DevSession {
         try {
             if (!p.waitFor(3, TimeUnit.SECONDS)) {
                 p.destroyForcibly().waitFor(1, TimeUnit.SECONDS);
+            }
+            if (!p.isAlive()) {
+                terminal.restore(p.exitValue());
             }
         } catch (InterruptedException e) {
             p.destroyForcibly();
