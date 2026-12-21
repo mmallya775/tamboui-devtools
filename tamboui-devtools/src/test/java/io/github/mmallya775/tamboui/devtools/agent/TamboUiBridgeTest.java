@@ -9,6 +9,7 @@ import dev.tamboui.layout.Size;
 import dev.tamboui.terminal.Backend;
 import dev.tamboui.tui.TuiConfig;
 import dev.tamboui.tui.TuiRunner;
+import dev.tamboui.tui.event.ResizeEvent;
 import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -34,6 +35,44 @@ class TamboUiBridgeTest {
             TamboUiBridge.repaint(runner);
 
             awaitTrue(() -> appFrames.get() > 0, "a frame of the app after the fix");
+            runner.quit();
+            loop.join(2_000);
+        }
+    }
+
+    @Test
+    void leavingTheErrorScreenWhileItIsDrawnDoesNotEndTheApp() throws Exception {
+        AtomicBoolean broken = new AtomicBoolean(true);
+        AtomicInteger appFrames = new AtomicInteger();
+        HeadlessBackend backend = new HeadlessBackend();
+        try (TuiRunner runner = TuiRunner.create(headless(backend))) {
+            Thread loop = startLoop(runner, broken, appFrames);
+            awaitTrue(() -> inErrorState(runner), "error screen");
+            Thread.sleep(100); // the loop now waits for events in error mode
+
+            // The swap of the fix arrives while the render thread is drawing the error screen again:
+            // TamboUI asks for the size after it has checked that there is an error to show.
+            AtomicBoolean cleared = new AtomicBoolean();
+            backend.onSize = () -> {
+                if (Thread.currentThread() == loop && !cleared.getAndSet(true)) {
+                    broken.set(false);
+                    Thread swap = new Thread(() -> {
+                        TamboUiBridge.clearErrorState(runner);
+                        TamboUiBridge.repaint(runner);
+                    });
+                    swap.start();
+                    try {
+                        swap.join(2_000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            };
+            runner.dispatch(ResizeEvent.of(40, 10));
+
+            awaitTrue(() -> appFrames.get() > 0 || !loop.isAlive(), "a frame of the app after the fix");
+            assertTrue(loop.isAlive(), "the run loop ended");
+            awaitTrue(() -> lastError(runner) == null, "the fixed exception to be let go");
             runner.quit();
             loop.join(2_000);
         }
@@ -90,8 +129,12 @@ class TamboUiBridgeTest {
     }
 
     private static TuiConfig headless() {
+        return headless(new HeadlessBackend());
+    }
+
+    private static TuiConfig headless(Backend backend) {
         return TuiConfig.builder()
-                .backend(new HeadlessBackend())
+                .backend(backend)
                 .rawMode(false)
                 .alternateScreen(false)
                 .hideCursor(false)
@@ -100,10 +143,18 @@ class TamboUiBridgeTest {
     }
 
     private static boolean inErrorState(TuiRunner runner) {
+        return (Boolean) read(runner, "inErrorState");
+    }
+
+    private static Object lastError(TuiRunner runner) {
+        return read(runner, "lastError");
+    }
+
+    private static Object read(TuiRunner runner, String name) {
         try {
-            Field field = TuiRunner.class.getDeclaredField("inErrorState");
+            Field field = TuiRunner.class.getDeclaredField(name);
             field.setAccessible(true);
-            return field.getBoolean(runner);
+            return field.get(runner);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -122,6 +173,8 @@ class TamboUiBridgeTest {
     /** A terminal with a fixed size, no input and no output. */
     private static final class HeadlessBackend implements Backend {
 
+        volatile Runnable onSize = () -> {};
+
         @Override
         public void draw(DiffResult diff) {}
 
@@ -133,6 +186,7 @@ class TamboUiBridgeTest {
 
         @Override
         public Size size() {
+            onSize.run();
             return new Size(40, 10);
         }
 

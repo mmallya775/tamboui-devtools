@@ -27,6 +27,12 @@ public final class HotSwapLinker {
     /** A moved method: its call site, and a static bridge in a companion for lambda factories. */
     private record Entry(MutableCallSite site, MethodHandle bridge) {}
 
+    /**
+     * The JVM's own default limit. An exception the app creates once and throws every frame gets
+     * another frame each time (it can't be told from one leaving a recursive method).
+     */
+    private static final int MAX_FRAMES = 1_024;
+
     private static final Map<Class<?>, Map<String, Entry>> ENTRIES = new WeakHashMap<>();
 
     private HotSwapLinker() {}
@@ -93,6 +99,9 @@ public final class HotSwapLinker {
     public static Throwable restoreFrame(Throwable t, String className, String methodName, String fileName, int line) {
         try {
             StackTraceElement[] trace = t.getStackTrace();
+            if (trace.length >= MAX_FRAMES) {
+                return t;
+            }
             // Frame 0 is this method; the moved method itself is hidden, so the rest are its callers.
             StackTraceElement[] here = new Throwable().getStackTrace();
             int callers = here.length - 1;
