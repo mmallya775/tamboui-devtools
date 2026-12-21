@@ -28,6 +28,9 @@ public final class DevAgent {
     private static final AtomicBoolean STARTED = new AtomicBoolean();
     private static final AtomicBoolean RESTARTING = new AtomicBoolean();
 
+    /** Less than the supervisor waits for the answer to a poke (5 s). */
+    private static final long HALF_WRITTEN_WAIT_NANOS = 2_000_000_000L;
+
     private static AgentConfig config;
     private static AgentLogger log = message -> {};
     private static HotSwapper swapper;
@@ -160,6 +163,8 @@ public final class DevAgent {
         for (FileChange c : changes) {
             (c.hasExtension(".class") ? classes : resources).add(c);
         }
+        // Before anything that may restart: the new JVM would load the broken class.
+        leaveOutHalfWritten(classes);
         if (!resources.isEmpty() && config.restartOnResourceChange()) {
             requestRestart("resources changed: " + describe(resources));
             return;
@@ -188,6 +193,38 @@ public final class DevAgent {
                 repaintAll();
             }
             case HotSwapper.Result.NeedsRestart r -> requestRestart(r.reason());
+        }
+    }
+
+    /**
+     * Waits a moment for class files that are still being written (an IDE or build writes them in
+     * place), then leaves out those that still aren't complete. No edit gets lost: writing the rest
+     * is a change of its own, reported by the watcher.
+     */
+    private static void leaveOutHalfWritten(List<FileChange> classes) {
+        long deadline = System.nanoTime() + HALF_WRITTEN_WAIT_NANOS;
+        for (FileChange c : List.copyOf(classes)) {
+            while (isHalfWritten(c)) {
+                if (System.nanoTime() >= deadline) {
+                    log.info("class file is incomplete, waiting for the rest: " + c.unixPath());
+                    classes.remove(c);
+                    break;
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt(); // the watcher is closing
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean isHalfWritten(FileChange c) {
+        try {
+            return c.kind() != FileChange.Kind.REMOVED && ClassFiles.isTruncated(Files.readAllBytes(c.path()));
+        } catch (IOException e) {
+            return false; // deleted meanwhile, or unreadable: the swap deals with it
         }
     }
 
