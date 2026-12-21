@@ -49,6 +49,9 @@ final class StructuralSwap implements ClassFileTransformer {
 
     private static final AtomicInteger COMPANIONS = new AtomicInteger();
 
+    /** An app may load code from ever new places (plugins, scripts compiled to temporary jars). */
+    private static final int MAX_LOCATIONS = 1_000;
+
     private final List<Path> classesDirs;
     private final AgentLogger log;
     private final Map<ClassLoader, Map<String, History>> histories = new WeakHashMap<>();
@@ -121,9 +124,20 @@ final class StructuralSwap implements ClassFileTransformer {
         if (source == null || source.getLocation() == null) {
             return false;
         }
-        Optional<Path> dir = locations.computeIfAbsent(source.getLocation().toString(), this::classesDir);
+        Optional<Path> dir = classesDirAt(source.getLocation().toString());
         // Lambda proxies share their host's protection domain, but have no class file.
         return dir.isPresent() && Files.isRegularFile(dir.get().resolve(className + ".class"));
+    }
+
+    int rememberedLocations() {
+        return locations.size();
+    }
+
+    private Optional<Path> classesDirAt(String location) {
+        if (locations.size() >= MAX_LOCATIONS) {
+            locations.clear();
+        }
+        return locations.computeIfAbsent(location, this::classesDir);
     }
 
     private Optional<Path> classesDir(String location) {
@@ -147,10 +161,17 @@ final class StructuralSwap implements ClassFileTransformer {
         }
     }
 
+    /**
+     * Writes rewritten classes with a constant pool of only what they use. By default a rewritten host
+     * would keep the constants of the methods that moved, and the JVM, which only ever adds to a
+     * class's pool when it redefines the class, would copy those of every past version at each swap.
+     */
     private static ClassFile classFile(ClassLoader loader) {
-        return ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.defaultResolver()
-                .orElse(ClassHierarchyResolver.ofResourceParsing(loader))
-                .cached()));
+        return ClassFile.of(
+                ClassFile.ConstantPoolSharingOption.NEW_POOL,
+                ClassFile.ClassHierarchyResolverOption.of(ClassHierarchyResolver.defaultResolver()
+                        .orElse(ClassHierarchyResolver.ofResourceParsing(loader))
+                        .cached()));
     }
 
     private History history(Class<?> c) {
@@ -318,7 +339,7 @@ final class StructuralSwap implements ClassFileTransformer {
         if (source == null || source.getLocation() == null) {
             return null;
         }
-        Optional<Path> root = locations.computeIfAbsent(source.getLocation().toString(), this::classesDir);
+        Optional<Path> root = classesDirAt(source.getLocation().toString());
         String pkg = c.getPackageName();
         return root.map(r -> pkg.isEmpty() ? r : r.resolve(pkg.replace('.', '/')))
                 .orElse(null);

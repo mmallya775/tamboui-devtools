@@ -120,7 +120,21 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   keeps every closed screen alive: the state of the first 16 calls is kept across restarts.
 - An error thrown by an app collection while its state was captured shifted the saved state of later
   `TuiRunner.run` calls to the wrong call.
+- Primitive arrays in the app's state are no longer boxed for the restore: a 1 MB `byte[]` took 21 MB
+  of the app's heap while it ran, now 1 MB. States with more than 4 million values in primitive
+  arrays are not kept.
+- An `IllegalStateException` of an app collection no longer drops the whole state as "too large".
 - A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
+- A fix saved while the error screen was being drawn could end the app with a
+  `NullPointerException`.
+- An exception the app creates once and throws from every frame got a longer stack trace with each
+  frame after a hot swap; the agent now stops at 1,024 frames, the JVM's own default.
+- An app that loads plugins or scripts from ever new places no longer leaves an entry for each in
+  the agent, and a standby JVM that died no longer leaves its log in the session directory.
+- Hot swaps of a class that got a lambda or private helper since the app started leave less memory
+  behind: replaced versions of the added methods are unloaded.
+- When the JVM runs out of metaspace, or of room in a class's constant pool, after very many hot
+  swaps, the app restarts instead of silently keeping the old code.
 
 ### Security
 

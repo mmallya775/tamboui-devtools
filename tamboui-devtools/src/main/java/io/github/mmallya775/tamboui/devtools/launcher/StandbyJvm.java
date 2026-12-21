@@ -128,6 +128,9 @@ final class StandbyJvm implements AutoCloseable {
                         discard(next);
                         return;
                     }
+                    if (waiting != null) {
+                        discard(waiting); // it died: only its connection and files are left
+                    }
                     waiting = next;
                 }
                 log.info("standby JVM started (pid " + next.process.pid() + ")");
@@ -189,7 +192,7 @@ final class StandbyJvm implements AutoCloseable {
             return null;
         }
         if (!w.process.isAlive()) {
-            close(w.socket);
+            discard(w);
             return null;
         }
         String outcome;

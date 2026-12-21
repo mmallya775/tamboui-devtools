@@ -104,6 +104,8 @@ final class HotSwapper {
             } catch (RuntimeException | LinkageError e) {
                 log.info("could not prepare enhanced hot swap, trying as compiled: " + e);
                 batch = structural.prepareAsCompiled(changed);
+            } catch (OutOfMemoryError e) {
+                return new Result.NeedsRestart("no memory left to redefine " + names + ": " + e);
             }
         }
         try {
@@ -111,7 +113,9 @@ final class HotSwapper {
         } catch (UnsupportedOperationException e) {
             batch.rollback().run();
             return new Result.NeedsRestart("structural change in " + names + " (" + e.getMessage() + ")");
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | VirtualMachineError e) {
+            // An InternalError when the class's constant pool is full, an OutOfMemoryError without
+            // metaspace left. A restart cures both; without one, the edit would silently get lost.
             batch.rollback().run();
             return new Result.NeedsRestart("redefinition of " + names + " failed: " + e);
         }
