@@ -57,6 +57,12 @@ final class StateSnapshot {
         final int id;
         Kind kind;
         String type;
+        /**
+         * In a capture taken when the run ends: the id of the node of the same object in the capture
+         * taken when it started (the base), or -1.
+         */
+        int origin = -1;
+
         final Map<String, Object> fields = new LinkedHashMap<>();
         final List<Object> items = new ArrayList<>();
         byte[] bytes;
@@ -106,6 +112,7 @@ final class StateSnapshot {
         for (Node n : nodes) {
             out.writeByte(n.kind.ordinal());
             writeString(out, n.type);
+            out.writeInt(n.origin);
             out.writeInt(n.fields.size());
             for (Map.Entry<String, Object> e : n.fields.entrySet()) {
                 writeString(out, e.getKey());
@@ -138,6 +145,10 @@ final class StateSnapshot {
                 throw new IOException("corrupt snapshot: kind " + kind);
             }
             Node n = s.newNode(kinds[kind], readString(in));
+            n.origin = in.readInt();
+            if (n.origin < -1) {
+                throw new IOException("corrupt snapshot: origin " + n.origin);
+            }
             int fields = in.readInt();
             for (int f = 0; f < fields; f++) {
                 n.fields.put(readString(in), readValue(in));

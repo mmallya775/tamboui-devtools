@@ -30,7 +30,7 @@ import java.util.List;
 public final class AutoRestore {
 
     /** File format version: a file of another version is ignored. */
-    private static final int MAGIC = 0x54_44_53_32; // "TDS2"
+    private static final int MAGIC = 0x54_44_53_33; // "TDS3"
 
     /**
      * Time one capture may take. The capture before the first frame delays the app's start, and the
@@ -55,15 +55,18 @@ public final class AutoRestore {
         final Object runner;
         final List<Object> roots;
         final StateSnapshot base;
+        /** The objects captured in {@link #base}, so the last state can be matched with it by identity. */
+        final StateCapture.Identities identities;
         /** Set once the run loop has returned during a restart; {@link #last} is then final. */
         boolean ended;
 
         StateSnapshot last;
 
-        Entry(Object runner, List<Object> roots, StateSnapshot base) {
+        Entry(Object runner, List<Object> roots, StateCapture base) {
             this.runner = runner;
             this.roots = roots;
-            this.base = base;
+            this.base = base == null ? null : base.snapshot;
+            this.identities = base == null ? null : base.identities();
         }
     }
 
@@ -110,7 +113,7 @@ public final class AutoRestore {
                     log.info(tooLarge(e));
                     return;
                 }
-                ENTRIES.add(new Entry(runner, roots, now.snapshot));
+                ENTRIES.add(new Entry(runner, roots, now));
                 List<Saved> saved = previous();
                 if (index >= saved.size() || saved.get(index).last() == null) {
                     return;
@@ -194,7 +197,7 @@ public final class AutoRestore {
             return null;
         }
         try {
-            return StateCapture.capture(e.roots, captureBudgetNanos).snapshot;
+            return StateCapture.capture(e.roots, captureBudgetNanos, e.identities).snapshot;
         } catch (IllegalStateException tooLarge) {
             log.info(tooLarge(tooLarge));
         } catch (Throwable t) {
