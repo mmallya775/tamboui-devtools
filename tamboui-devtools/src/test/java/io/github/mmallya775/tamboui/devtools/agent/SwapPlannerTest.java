@@ -215,6 +215,67 @@ class SwapPlannerTest {
     }
 
     @Test
+    void changedStaticInitializersAreRefused() throws Exception {
+        // The JVM never runs a static initializer again, so the class would keep the old values.
+        byte[] v1 = compile(
+                "public class View { static final List<String> L = List.of(\"a\"); String r() { return L.get(0); } }");
+        Refusal r = assertThrows(
+                Refusal.class,
+                () -> analyze(
+                        v1,
+                        compile("public class View { static final List<String> L = List.of(\"b\");"
+                                + " String r() { return L.get(0); } }")));
+        assertTrue(r.getMessage().contains("static initializer"), r.getMessage());
+        assertFalse(r.enhancedRedefinitionHelps(), "the JetBrains Runtime doesn't run it again either");
+        // Moved lines and edits elsewhere leave it alone.
+        analyze(
+                v1,
+                compile("\n\npublic class View {\n static final List<String> L = List.of(\"a\");"
+                        + " String r() { return L.get(0) + 1; } }"));
+    }
+
+    @Test
+    void codeRunByTheStaticInitializerIsPartOfIt() throws Exception {
+        // A lambda may run while the initializer computes a value (Stream.map), and a helper builds
+        // one: either way the static field keeps what the old code computed.
+        String v1 = """
+            public class View {
+                static final List<String> L = Stream.of("a").map(s -> s + "1").toList();
+                static final String S = make();
+                private static String make() { return "m1"; }
+                String r() { return L + S; }
+                Supplier<String> h() { return () -> "h1"; }
+            }
+            """;
+        byte[] old = compile(v1.replace("Stream", "java.util.stream.Stream"));
+        for (String edit : List.of("s + \"2\"", "\"m2\"")) {
+            String changed = v1.replace(edit.contains("m2") ? "\"m1\"" : "s + \"1\"", edit);
+            Refusal r = assertThrows(
+                    Refusal.class, () -> analyze(old, compile(changed.replace("Stream", "java.util.stream.Stream"))));
+            assertTrue(r.getMessage().contains("static initializer"), r.getMessage());
+        }
+        // Lambdas and methods the initializer doesn't use are free to change.
+        analyze(old, compile(v1.replace("\"h1\"", "\"h2\"").replace("Stream", "java.util.stream.Stream")));
+    }
+
+    @Test
+    void anonymousClassesKeepWhereTheyAreDeclared() throws Exception {
+        String a = "Runnable a() { return new Runnable() { public void run() { System.out.println(1); } }; }";
+        String b = "Runnable b() { return new Runnable() { public void run() { System.out.println(2); } }; }";
+        Path one = tmp.resolve("one");
+        Path two = tmp.resolve("two");
+        Javac.compile(
+                one.resolve("src"), one.resolve("out"), "app.View", "package app; public class View { " + a + b + " }");
+        Javac.compile(
+                two.resolve("src"), two.resolve("out"), "app.View", "package app; public class View { " + b + a + " }");
+        byte[] v1 = Files.readAllBytes(one.resolve("out/app/View$1.class"));
+        byte[] v2 = Files.readAllBytes(two.resolve("out/app/View$1.class"));
+        Refusal r = assertThrows(Refusal.class, () -> analyze(v1, v2));
+        assertTrue(r.getMessage().contains("now declared in"), r.getMessage());
+        assertFalse(r.enhancedRedefinitionHelps());
+    }
+
+    @Test
     void movedCodeCannotCallSuper() throws Exception {
         byte[] v1 = compile("public class View { String r() { return \"\"; } }");
         byte[] v2 = compile(

@@ -138,7 +138,12 @@ added lambdas and helpers swappable anyway, the agent keeps the class's original
 and moves new private methods into a companion class it links to (details in
 [CLAUDE.md](../CLAUDE.md#enhanced-hot-swap)). What that means for you:
 
-- Static initializers and field initializers don't run again after a swap.
+- Field initializers don't run again for objects that already exist. A change to what a class
+  computes when it is first used (`static final` fields that aren't plain constants, such as a
+  `Style`, a list or an enum's constants) restarts the app *(unreleased; 0.1.0 swapped it and
+  kept the old values)*, on the JetBrains Runtime too.
+- Reordering anonymous classes, or moving one to another method, restarts the app *(unreleased;
+  0.1.0 could make an existing object run the other class's code)*.
 - New code runs the next time a method is *called*. A loop already running inside an old method
   keeps running the old code.
 - If render code throws, TamboUI shows its error screen. Saving the fix swaps it in and takes the

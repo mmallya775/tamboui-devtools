@@ -333,6 +333,21 @@ class StructuralSwapIT {
     }
 
     @Test
+    void classLoadedWhilePreparingTheSwapIsLinkedToTheNewMethods() throws Exception {
+        // Checking what the new lambda may access loads In, before the swap is applied; In must still
+        // be linked to the new helper it calls.
+        start(view(HANDLER + """
+            private class In { String go() { return "in"; } }
+            public String render() { return "v1"; }
+            """), " v1 | h");
+        swap(view(HANDLER + """
+            private class In { String go() { return helper() + "!"; } }
+            private String helper() { return "in"; }
+            public String render() { java.util.function.Supplier<String> s = () -> new In().go(); return s.get() + " v2"; }
+            """), "in! v2 | h");
+    }
+
+    @Test
     void classLoadedAfterTheSwapThatCannotBeLinkedRestarts() throws Exception {
         // A serializable method reference to a moved method can't be rewritten. The class must not
         // load as compiled (its first use would fail with a linkage error): the app restarts.
@@ -386,6 +401,85 @@ class StructuralSwapIT {
             public String render() { return "v2" + added; }
             """));
         expectRestart("added field added");
+    }
+
+    @Test
+    void changedStaticInitializerRestarts() throws Exception {
+        start(view(HANDLER + """
+            private static final List<String> ITEMS = List.of("a", "b");
+            public String render() { return String.join("", ITEMS) + " v1"; }
+            """), "ab v1 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            private static final List<String> ITEMS = List.of("a", "c");
+            public String render() { return String.join("", ITEMS) + " v2"; }
+            """));
+        expectRestart("changed static initializer");
+    }
+
+    @Test
+    void newCaseInAnEnumSwitchRestarts() throws Exception {
+        // javac maps the enum's ordinals to case numbers in a synthetic class (View$1), filled by its
+        // static initializer; redefined, its map would lack the new case.
+        String old = """
+            public String render() { return label(Thread.State.NEW) + label(Thread.State.RUNNABLE) + " v1"; }
+            private static String label(Thread.State s) {
+                switch (s) { case NEW: return "n"; default: return "?"; }
+            }
+            """;
+        start(view(HANDLER + old), "n? v1 | h");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER
+                        + old.replace("v1", "v2")
+                                .replace(
+                                        "case NEW: return \"n\";",
+                                        "case NEW: return \"n\"; case RUNNABLE: return \"r\";")));
+        expectRestart("changed static initializer");
+    }
+
+    @Test
+    void anonymousClassMovedToAnotherMethodRestarts() throws Exception {
+        // javac numbers anonymous classes in source order: after moving a method, View$1 is the class
+        // that used to be View$2, and objects created earlier would run the other class's code.
+        String a = "public Supplier<String> a() { return new Supplier<String>() { public String get() { return \"a\"; }"
+                + " }; }\n";
+        String b = "public Supplier<String> b() { return new Supplier<String>() { public String get() { return \"b\"; }"
+                + " }; }\n";
+        String render = "public String render() { return a().get() + b().get() + \" vN\"; }\n";
+        start(
+                view(HANDLER + a + b + render.replace("vN", "v1"))
+                        .replace("import java.util.*;", "import java.util.*;\nimport java.util.function.*;"),
+                "ab v1 | h");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER + b + a + render.replace("vN", "v2"))
+                        .replace("import java.util.*;", "import java.util.*;\nimport java.util.function.*;"));
+        expectRestart("now declared in");
+    }
+
+    @Test
+    void reorderedAnonymousClassesOfOneMethodRestart() throws Exception {
+        String both = """
+            public List<Supplier<String>> both() {
+                return List.of(new Supplier<String>() { public String get() { return "a"; } },
+                        new Supplier<String>() { public String get() { return "b"; } });
+            }
+            """;
+        String render = "public String render() { return both().get(0).get() + both().get(1).get() + \" vN\"; }\n";
+        String imports = "import java.util.*;\nimport java.util.function.*;";
+        start(view(HANDLER + both + render.replace("vN", "v1")).replace("import java.util.*;", imports), "ab v1 | h");
+        String swapped =
+                both.replace("\"a\"", "\"x\"").replace("\"b\"", "\"a\"").replace("\"x\"", "\"b\"");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER + swapped + render.replace("vN", "v2")).replace("import java.util.*;", imports));
+        expectRestart("can't tell");
     }
 
     @Test

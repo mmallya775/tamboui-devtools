@@ -96,7 +96,7 @@ final class HotSwapper {
             try {
                 batch = structural.prepare(changed);
             } catch (SwapPlanner.Refusal e) {
-                if (!ENHANCED_REDEFINITION_POSSIBLE) {
+                if (!ENHANCED_REDEFINITION_POSSIBLE || !e.enhancedRedefinitionHelps()) {
                     return new Result.NeedsRestart("structural change in " + names + " (" + e.getMessage() + ")");
                 }
                 // The JetBrains Runtime may accept it as compiled (-XX:+AllowEnhancedClassRedefinition).
