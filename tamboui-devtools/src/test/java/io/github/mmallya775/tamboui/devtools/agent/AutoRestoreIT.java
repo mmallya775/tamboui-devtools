@@ -194,6 +194,46 @@ class AutoRestoreIT {
         assertTrue(Files.notExists(session.resolve(SessionLayout.APP_STATE_FILE)), "state must be used once");
     }
 
+    private static String steppingModel(int step) {
+        return """
+            package app;
+            public class Model {
+                private int count;
+                private int step = %d;
+                boolean apply(String event) {
+                    if (!event.equals("+")) return false;
+                    count += step;
+                    return true;
+                }
+                String describe() { return "count=" + count + " step=" + step + " ."; }
+            }
+            """.formatted(step);
+    }
+
+    @Test
+    void editedFieldInitializerRestartsAndWinsOverTheKeptState() throws Exception {
+        Path session = prepare(true);
+        Javac.compile(tmp.resolve("src"), tmp.resolve("classes"), "app.Model", steppingModel(1));
+        start(session);
+        String first = await("count=0 step=1 .");
+        send("+", "+");
+        await("count=2 step=1 .");
+
+        // Only the initializer changes. The model was created once, so a hot swap wouldn't show it.
+        Javac.compile(tmp.resolve("src"), tmp.resolve("classes"), "app.Model", steppingModel(5));
+        assertTrue(process.waitFor(15, TimeUnit.SECONDS), "app did not exit for restart");
+        String log = Files.readString(session.resolve(SessionLayout.LOG_FILE));
+        assertTrue(log.contains("constructor or field initializer changed in app.Model"), log);
+
+        Files.delete(session.resolve(SessionLayout.RESTART_MARKER)); // as the supervisor does
+        start(session);
+        // The count is kept, the edited initializer wins, and the new step is what the app uses.
+        String restored = await("count=2 step=5 .");
+        assertTrue(!restored.split(" ")[0].equals(first.split(" ")[0]), "expected a new JVM");
+        send("+");
+        await("count=7 step=5 .");
+    }
+
     @Test
     void stateIsTakenWhenTheRunLoopEndsNotAfterTheAppTidiedUp() throws Exception {
         Path session = prepare(true, FRAMEWORK_MAIN);

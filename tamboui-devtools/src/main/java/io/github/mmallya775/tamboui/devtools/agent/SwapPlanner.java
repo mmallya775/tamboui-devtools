@@ -363,6 +363,11 @@ final class SwapPlanner {
             }
         });
 
+        if (!instanceInitializer(last, host, lastRenames).equals(instanceInitializer(next, host, renames))) {
+            // Objects that exist (a view created at startup) keep what the old code gave their fields,
+            // so the edit wouldn't show; a restart, with the state kept, builds them again.
+            throw new Refusal("constructor or field initializer changed in " + host.replace('/', '.'), false);
+        }
         boolean lambdasMoved = moved.keySet().stream().anyMatch(m -> m.name().startsWith("lambda$"));
         boolean renamed = renames.entrySet().stream().anyMatch(e -> !e.getKey().equals(e.getValue()));
         if ((lambdasMoved || renamed) && next.methods().stream().anyMatch(m -> name(m).equals("$deserializeLambda$"))) {
@@ -509,10 +514,37 @@ final class SwapPlanner {
      * are not followed.
      */
     private static String staticInitializer(ClassModel c, String host, Map<String, String> renames) {
+        return initialization(c, host, renames, List.of("<clinit>()V"), false);
+    }
+
+    /**
+     * The code that builds an instance: every constructor (javac compiles field initializers and
+     * initializer blocks into each one) and, transitively, the methods and lambdas of the class they
+     * use, as for the static initializer. A lambda or method reference stored straight into a field
+     * is not followed: it runs later, and then a hot swap gives existing objects its new body.
+     */
+    private static String instanceInitializer(ClassModel c, String host, Map<String, String> renames) {
+        List<String> constructors = c.methods().stream()
+                .filter(m -> name(m).equals("<init>"))
+                .map(m -> name(m) + m.methodType().stringValue())
+                .sorted()
+                .toList();
+        return initialization(c, host, renames, constructors, true);
+    }
+
+    /**
+     * The canonical code of {@code roots} and of every method of the class they call or make method
+     * handles of, transitively.
+     *
+     * @param skipStoredLambdas whether lambda factories whose result goes straight into a field are
+     *                          not followed
+     */
+    private static String initialization(
+            ClassModel c, String host, Map<String, String> renames, List<String> roots, boolean skipStoredLambdas) {
         Map<String, MethodModel> byId = new HashMap<>();
         c.methods().forEach(m -> byId.put(name(m) + m.methodType().stringValue(), m));
         UnaryOperator<String> jvmName = n -> renames.getOrDefault(n, n);
-        ArrayDeque<String> todo = new ArrayDeque<>(List.of("<clinit>()V"));
+        ArrayDeque<String> todo = new ArrayDeque<>(roots);
         Set<String> seen = new HashSet<>();
         StringBuilder s = new StringBuilder();
         while (!todo.isEmpty()) {
@@ -525,12 +557,23 @@ final class SwapPlanner {
                     .append(m.methodType().stringValue())
                     .append(m.flags().has(AccessFlag.STATIC) ? " static\n" : "\n")
                     .append(canonical(m, host, jvmName));
+            List<Instruction> code = new ArrayList<>();
             for (CodeElement e : m.code().get()) {
-                switch (e) {
+                if (e instanceof Instruction i) {
+                    code.add(i);
+                }
+            }
+            for (int at = 0; at < code.size(); at++) {
+                switch (code.get(at)) {
                     case InvokeInstruction i
                     when i.owner().asInternalName().equals(host) ->
                         todo.add(i.name().stringValue() + i.type().stringValue());
                     case InvokeDynamicInstruction d -> {
+                        if (skipStoredLambdas
+                                && at + 1 < code.size()
+                                && code.get(at + 1).opcode() == Opcode.PUTFIELD) {
+                            continue;
+                        }
                         for (ConstantDesc arg : d.bootstrapArgs()) {
                             if (arg instanceof DirectMethodHandleDesc h
                                     && internalName(h.owner()).equals(host)) {

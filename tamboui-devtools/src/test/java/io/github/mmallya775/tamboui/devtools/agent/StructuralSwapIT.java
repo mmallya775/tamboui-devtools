@@ -417,6 +417,36 @@ class StructuralSwapIT {
     }
 
     @Test
+    void changedFieldInitializerRestarts() throws Exception {
+        // The view was created once at startup: swapping its constructor would leave step at 1.
+        start(view(HANDLER + """
+            private int step = 1;
+            private int count;
+            public String render() { count += step; return "step " + step; }
+            """), "step 1 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            private int step = 5;
+            private int count;
+            public String render() { count += step; return "step " + step; }
+            """));
+        expectRestart("constructor or field initializer changed in app.View");
+    }
+
+    @Test
+    void lambdaStoredInAFieldIsSwappedForObjectsThatExist() throws Exception {
+        start(view("""
+            private final java.util.function.Supplier<String> handler = () -> "h1";
+            public java.util.function.Supplier<String> handler() { return handler; }
+            public String render() { return "v1"; }
+            """), "v1 | h1");
+        swap(view("""
+            private final java.util.function.Supplier<String> handler = () -> "h2";
+            public java.util.function.Supplier<String> handler() { return handler; }
+            public String render() { return "v2"; }
+            """), "v2 | h2");
+    }
+
+    @Test
     void newCaseInAnEnumSwitchRestarts() throws Exception {
         // javac maps the enum's ordinals to case numbers in a synthetic class (View$1), filled by its
         // static initializer; redefined, its map would lack the new case.
