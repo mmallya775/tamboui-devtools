@@ -41,6 +41,12 @@ final class StateCapture {
     /** Graphs larger than this are not captured at all (restoring them would not be quick). */
     static final int MAX_NODES = 250_000;
 
+    /**
+     * States with more values than this in primitive arrays are not captured. Copying an array is
+     * quick, but writing and restoring it take time per value, which the time budget doesn't see.
+     */
+    static final int MAX_PRIMITIVES = 1 << 22;
+
     /** The state is too large, or takes too long, to be captured. */
     static final class TooLarge extends RuntimeException {
         TooLarge(String message) {
@@ -147,6 +153,8 @@ final class StateCapture {
     private final ArrayDeque<Node> pending = new ArrayDeque<>();
     private final long deadline;
     private int visited;
+    /** Values copied from primitive arrays so far. */
+    private long primitives;
 
     private StateCapture(long budgetNanos, Map<Object, Integer> origins) {
         this.deadline = System.nanoTime() + budgetNanos;
@@ -292,6 +300,15 @@ final class StateCapture {
                 }
                 case ARRAY -> {
                     int len = Array.getLength(o);
+                    if (o.getClass().getComponentType().isPrimitive()) {
+                        primitives += len;
+                        if (primitives > MAX_PRIMITIVES) {
+                            throw new TooLarge(
+                                    "primitive arrays hold more than " + MAX_PRIMITIVES + " values in total");
+                        }
+                        n.items = StateSnapshot.PrimitiveItems.copyOf(o);
+                        return;
+                    }
                     for (int i = 0; i < len; i++) {
                         n.items.add(value(Array.get(o, i)));
                     }

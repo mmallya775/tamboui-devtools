@@ -438,6 +438,107 @@ class StateMergerTest {
     }
 
     @Test
+    void primitiveArraysAreCapturedWithoutBoxing() {
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        int[] pixels = new int[1 << 20]; // 4 MB
+        java.util.Arrays.setAll(pixels, i -> i * 31);
+        long before = threads.getCurrentThreadAllocatedBytes();
+        StateCapture capture = StateCapture.capture(List.of(pixels));
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        assertTrue(allocated < 6 << 20, allocated + " bytes for a 4 MB array");
+        assertEquals(31, capture.snapshot.nodes.get(0).items.get(1));
+    }
+
+    @Test
+    void primitiveArraysOfEveryTypeComeBack() {
+        List<Object> starts = List.of(
+                new boolean[] {true, false},
+                new byte[] {1, -2},
+                new char[] {'a', '\uffff'},
+                new short[] {1, Short.MIN_VALUE},
+                new int[] {1, Integer.MIN_VALUE},
+                new long[] {1, Long.MIN_VALUE},
+                new float[] {1, -0.0f},
+                new double[] {1, Double.NaN});
+        for (Object start : starts) {
+            Class<?> type = start.getClass().getComponentType();
+            for (int length : new int[] {0, 2, 3, 100_000}) {
+                Object changed = java.lang.reflect.Array.newInstance(type, length);
+                if (length > 0) {
+                    java.lang.reflect.Array.set(changed, length - 1, java.lang.reflect.Array.get(start, 1));
+                }
+                Holder old = new Holder();
+                old.value = start;
+                StateSnapshot base = snap(old);
+                old.value = changed;
+                StateSnapshot last = snap(old);
+                Holder fresh = new Holder();
+                Object current = java.lang.reflect.Array.newInstance(type, 2);
+                System.arraycopy(start, 0, current, 0, 2);
+                fresh.value = current;
+                restore(base, last, fresh);
+                assertTrue(
+                        java.util.Arrays.deepEquals(new Object[] {changed}, new Object[] {fresh.value}),
+                        type + "[" + length + "]");
+                assertNotSame(changed, fresh.value);
+                assertEquals(length == 2, current == fresh.value, "updated in place when the length is the same");
+            }
+        }
+    }
+
+    @Test
+    void aSnapshotOfAPrimitiveArrayDoesNotFollowLaterWrites() {
+        Holder old = new Holder();
+        int[] cells = {1, 2};
+        old.value = cells;
+        StateSnapshot base = StateCapture.capture(List.of(old)).snapshot;
+        cells[0] = 9;
+        StateSnapshot last = StateCapture.capture(List.of(old)).snapshot;
+        Holder fresh = new Holder();
+        fresh.value = new int[] {1, 2};
+        restore(base, last, fresh);
+        assertEquals(9, ((int[]) fresh.value)[0]);
+        cells[1] = 5; // the previous run's array isn't shared with this one either
+        assertEquals(2, ((int[]) fresh.value)[1]);
+    }
+
+    @Test
+    void tooManyPrimitiveValuesAreRefused() {
+        byte[] half = new byte[StateCapture.MAX_PRIMITIVES / 2 + 1];
+        StateCapture.capture(List.of(half));
+        assertThrows(StateCapture.TooLarge.class, () -> StateCapture.capture(List.of(half, half.clone())));
+    }
+
+    /** A damaged length may not allocate more than the file could hold, nor other values get in. */
+    @Test
+    void damagedPrimitiveArraysAreRejected() throws IOException {
+        for (int length : new int[] {Integer.MAX_VALUE, 1000, -1}) {
+            assertThrows(IOException.class, () -> StateSnapshot.read(primitiveArrayFile(length, 5)));
+        }
+        assertThrows(IOException.class, () -> StateSnapshot.read(primitiveArrayFile(2, 9)));
+    }
+
+    /** One int[] with two items of the given tag, claiming another length. */
+    private static DataInputStream primitiveArrayFile(int length, int tag) throws IOException {
+        var bytes = new java.io.ByteArrayOutputStream();
+        var out = new java.io.DataOutputStream(bytes);
+        out.writeInt(1);
+        out.writeByte(StateSnapshot.Kind.ARRAY.ordinal());
+        out.writeInt(2);
+        out.writeBytes("[I");
+        out.writeInt(-1); // origin
+        out.writeInt(0); // fields
+        out.writeInt(length);
+        for (int i = 0; i < 2; i++) {
+            out.writeByte(tag);
+            out.writeInt(0); // an int, or the length of an empty string
+        }
+        out.writeInt(-1); // bytes
+        out.writeInt(0); // roots
+        return new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
+    }
+
+    @Test
     void corruptFilesAreRejected() {
         byte[] garbage = {0, 0, 0, 1, 42, 0, 0};
         assertThrows(
