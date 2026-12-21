@@ -111,6 +111,10 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   `OutOfMemoryError`; it now starts from the initial values.
 - `DevState` save failures printed over the app and dropped every other value; each value is now
   saved on its own and failures go to `dev.log`.
+- The app no longer holds the previous run's saved state in memory after restoring it (about three
+  times the size of the app's own state), and an app that calls `TuiRunner.run` many times no longer
+  keeps every closed screen alive: the state of the first 16 calls is kept across restarts.
+- A save of the app's state that fails, for example on a full disk, leaves no partial file behind.
 
 ### Security
 

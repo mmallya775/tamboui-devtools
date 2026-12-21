@@ -68,6 +68,15 @@ class DevStateFailuresTest {
     }
 
     @Test
+    void aFailedSaveLeavesNoPartialFile() throws Exception {
+        // The file can't be put in place: a directory with something in it is there.
+        Files.createDirectories(session.resolve(SessionLayout.STATE_FILE).resolve("occupied"));
+        DevState.put("theme", "dark");
+        DevState.save();
+        assertFalse(Files.exists(session.resolve(SessionLayout.STATE_FILE + ".tmp")));
+    }
+
+    @Test
     void nothingRetainedWritesNothing() {
         DevState.save();
         assertFalse(Files.exists(session.resolve(SessionLayout.STATE_FILE)));
