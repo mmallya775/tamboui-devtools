@@ -40,6 +40,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -548,8 +549,8 @@ final class SwapPlanner {
     }
 
     /**
-     * The code of a method, without line numbers, constant pool positions and lambda method names, so
-     * a lambda that only moved or got renumbered compares equal.
+     * The code of a method, without line numbers, other debug information, constant pool positions and
+     * lambda method names, so a lambda that only moved or got renumbered compares equal.
      */
     static String canonical(MethodModel m, String host) {
         return canonical(m, host, null);
@@ -560,10 +561,31 @@ final class SwapPlanner {
         if (m.code().isEmpty()) {
             return "";
         }
+        // Only labels the code jumps to count: debug information (-g) adds others.
+        Set<Label> used = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (CodeElement e : m.code().get()) {
+            switch (e) {
+                case BranchInstruction b -> used.add(b.target());
+                case TableSwitchInstruction t -> {
+                    used.add(t.defaultTarget());
+                    t.cases().forEach(c -> used.add(c.target()));
+                }
+                case LookupSwitchInstruction t -> {
+                    used.add(t.defaultTarget());
+                    t.cases().forEach(c -> used.add(c.target()));
+                }
+                case ExceptionCatch c -> used.addAll(List.of(c.tryStart(), c.tryEnd(), c.handler()));
+                default -> {}
+            }
+        }
         StringBuilder s = new StringBuilder();
         Map<Label, Integer> labels = new IdentityHashMap<>();
         for (CodeElement e : m.code().get()) {
             switch (e) {
+                case LabelTarget t
+                when !used.contains(t.label()) -> {
+                    continue;
+                }
                 case LabelTarget t -> s.append('L').append(labels.computeIfAbsent(t.label(), l -> labels.size()));
                 case BranchInstruction b ->
                     s.append(b.opcode()).append(" L").append(labels.computeIfAbsent(b.target(), l -> labels.size()));

@@ -279,6 +279,39 @@ class SwapPlannerTest {
     }
 
     @Test
+    void debugInformationIsNotCode() throws Exception {
+        // The build may compile without -g (no local variable table), the session always with it.
+        String source = """
+            package app;
+            public class View {
+                static final int N;
+                static { int x = 2; N = x * 2; }
+                private final int m;
+                View() { int y = N; m = y + 1; }
+                String r() { int z = m; return "" + z; }
+            }
+            """;
+        Path src = Files.createDirectories(tmp.resolve("g/src/app"));
+        Files.writeString(src.resolve("View.java"), source);
+        byte[][] versions = new byte[2][];
+        for (int i = 0; i < 2; i++) {
+            Path out = Files.createDirectories(tmp.resolve("g/out" + i));
+            List<String> args = new java.util.ArrayList<>(List.of("-d", out.toString()));
+            if (i == 1) {
+                args.add("-g");
+            }
+            args.add(src.resolve("View.java").toString());
+            assertEquals(
+                    0,
+                    javax.tools.ToolProvider.getSystemJavaCompiler()
+                            .run(null, null, null, args.toArray(String[]::new)));
+            versions[i] = Files.readAllBytes(out.resolve("app/View.class"));
+        }
+        analyze(versions[0], versions[1]);
+        analyze(versions[1], versions[0]);
+    }
+
+    @Test
     void anonymousClassesKeepWhereTheyAreDeclared() throws Exception {
         String a = "Runnable a() { return new Runnable() { public void run() { System.out.println(1); } }; }";
         String b = "Runnable b() { return new Runnable() { public void run() { System.out.println(2); } }; }";
