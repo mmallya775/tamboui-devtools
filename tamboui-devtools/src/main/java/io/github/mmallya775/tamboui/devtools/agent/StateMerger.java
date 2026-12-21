@@ -460,6 +460,11 @@ final class StateMerger {
     }
 
     private Object mergeValues(Object cv, Object lv, Object bv) {
+        if (cv instanceof Ref cr && current.node(cr).kind == Kind.OPAQUE) {
+            // Infrastructure of this run (a runner, a thread...) stays, whatever the last run had
+            // there: often null, as frameworks clear such fields when their run ends.
+            return KEEP;
+        }
         boolean otherObject = false;
         if (cv instanceof Ref cr && lv instanceof Ref lr) {
             Node c = current.node(cr);

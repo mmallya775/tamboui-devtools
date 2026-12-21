@@ -952,4 +952,32 @@ class StateMergerTest {
         restore(base, last, fresh);
         assertEquals(List.of(thread, "busy", "queued"), fresh.slots, "this run's thread where the last run had one");
     }
+
+    /** Like Toolkit's ToolkitApp: the framework sets its runner for the run, and clears it at the end. */
+    static class FrameworkApp {
+        Object runner;
+        int count;
+    }
+
+    @Test
+    void aFieldHoldingInfrastructureInThisRunIsNeverOverwritten() {
+        FrameworkApp old = new FrameworkApp();
+        old.runner = new Thread(() -> {});
+        StateSnapshot base = snap(old);
+        old.count = 2;
+        old.runner = null; // cleared as the last run ended
+        StateSnapshot last = snap(old);
+
+        FrameworkApp fresh = new FrameworkApp();
+        Thread runner = new Thread(() -> {});
+        fresh.runner = runner;
+        restore(base, last, fresh);
+        assertSame(runner, fresh.runner);
+        assertEquals(2, fresh.count);
+    }
+
+    @Test
+    void toolkitsRunnerIsInfrastructure() {
+        assertTrue(StateCapture.isExcludedName("dev.tamboui.toolkit.app.ToolkitRunner"));
+    }
 }

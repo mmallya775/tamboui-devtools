@@ -45,6 +45,7 @@ final class StateCapture {
     private static final List<String> EXCLUDED_NAMES = List.of(
             "dev.tamboui.tui.TuiRunner",
             "dev.tamboui.tui.InlineTuiRunner",
+            "dev.tamboui.toolkit.app.ToolkitRunner",
             "dev.tamboui.tui.RenderClock",
             "dev.tamboui.tui.bindings.",
             "dev.tamboui.terminal.",
@@ -407,16 +408,23 @@ final class StateCapture {
     private static boolean isExcluded(Class<?> type) {
         Class<?> named = type.isArray() ? type.getComponentType() : type;
         String name = named.getName();
-        for (String excluded : EXCLUDED_NAMES) {
-            if (excluded.endsWith(".") ? name.startsWith(excluded) : name.equals(excluded)) {
-                return true;
-            }
+        if (isExcludedName(name)) {
+            return true;
         }
         if (name.startsWith("io.github.mmallya775.tamboui.devtools.") && isOwn(named)) {
             return true; // DevTools itself, e.g. the status badge
         }
         for (Class<?> excluded : EXCLUDED_TYPES) {
             if (excluded.isAssignableFrom(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isExcludedName(String name) {
+        for (String excluded : EXCLUDED_NAMES) {
+            if (excluded.endsWith(".") ? name.startsWith(excluded) : name.equals(excluded)) {
                 return true;
             }
         }
