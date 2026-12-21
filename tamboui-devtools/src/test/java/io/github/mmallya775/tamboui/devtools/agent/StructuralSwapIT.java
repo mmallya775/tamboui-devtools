@@ -372,6 +372,42 @@ class StructuralSwapIT {
     }
 
     @Test
+    void changedStaticInitializerRestarts() throws Exception {
+        start(view(HANDLER + """
+            private static final List<String> ITEMS = List.of("a", "b");
+            public String render() { return String.join("", ITEMS) + " v1"; }
+            """), "ab v1 | h");
+        Javac.compile(src, classes, "app.View", view(HANDLER + """
+            private static final List<String> ITEMS = List.of("a", "c");
+            public String render() { return String.join("", ITEMS) + " v2"; }
+            """));
+        expectRestart("changed static initializer");
+    }
+
+    @Test
+    void newCaseInAnEnumSwitchRestarts() throws Exception {
+        // javac maps the enum's ordinals to case numbers in a synthetic class (View$1), filled by its
+        // static initializer; redefined, its map would lack the new case.
+        String old = """
+            public String render() { return label(Thread.State.NEW) + label(Thread.State.RUNNABLE) + " v1"; }
+            private static String label(Thread.State s) {
+                switch (s) { case NEW: return "n"; default: return "?"; }
+            }
+            """;
+        start(view(HANDLER + old), "n? v1 | h");
+        Javac.compile(
+                src,
+                classes,
+                "app.View",
+                view(HANDLER
+                        + old.replace("v1", "v2")
+                                .replace(
+                                        "case NEW: return \"n\";",
+                                        "case NEW: return \"n\"; case RUNNABLE: return \"r\";")));
+        expectRestart("changed static initializer");
+    }
+
+    @Test
     void protectedMemberOfAnotherPackageInANewHelperRestarts() throws Exception {
         // The companion isn't a subclass, so it can't reach AbstractList.modCount.
         String list = "public int size() { return 0; } public String get(int i) { return null; }";

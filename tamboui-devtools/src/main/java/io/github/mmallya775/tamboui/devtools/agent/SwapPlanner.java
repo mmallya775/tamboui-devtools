@@ -38,6 +38,7 @@ import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodHandleDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Turns a class change that standard HotSpot would refuse into one it accepts, when the only
@@ -114,8 +116,23 @@ final class SwapPlanner {
 
     /** The change can't be made swappable; the message says why. */
     static final class Refusal extends RuntimeException {
+        private final boolean enhancedRedefinitionHelps;
+
         Refusal(String message) {
+            this(message, true);
+        }
+
+        /**
+         * @param enhancedRedefinitionHelps false if redefining the class as compiled (JetBrains Runtime)
+         *                                  would be wrong too, so that only a restart is right
+         */
+        Refusal(String message, boolean enhancedRedefinitionHelps) {
             super(message, null, false, false);
+            this.enhancedRedefinitionHelps = enhancedRedefinitionHelps;
+        }
+
+        boolean enhancedRedefinitionHelps() {
+            return enhancedRedefinitionHelps;
         }
     }
 
@@ -234,8 +251,12 @@ final class SwapPlanner {
         } else {
             jvm.methods().stream().filter(SwapPlanner::isLambda).forEach(m -> used.add(name(m)));
         }
-        Map<String, String> renames =
-                pairLambdas(host, last, history.renames() != null ? history.renames() : Map.of(), next, used);
+        Map<String, String> lastRenames = history.renames() != null ? history.renames() : Map.of();
+        Map<String, String> renames = pairLambdas(host, last, lastRenames, next, used);
+        if (!staticInitializer(last, host, lastRenames).equals(staticInitializer(next, host, renames))) {
+            // The JVM runs it once per class; static fields would keep the values of the old code.
+            throw new Refusal("changed static initializer of " + host.replace('/', '.'), false);
+        }
 
         Map<String, MethodModel> jvmMethods = new LinkedHashMap<>();
         jvm.methods().forEach(m -> jvmMethods.put(name(m) + m.methodType().stringValue(), m));
@@ -429,10 +450,62 @@ final class SwapPlanner {
     }
 
     /**
+     * The code a class runs when it is initialized: its static initializer and, transitively, the
+     * methods and lambdas of the class it refers to (an enum's constructor, a helper building a
+     * constant, a lambda stored in a static field or run while computing one). Lambdas appear under
+     * their JVM names, so a lambda that got a new method makes a difference. Calls into other classes
+     * are not followed.
+     */
+    private static String staticInitializer(ClassModel c, String host, Map<String, String> renames) {
+        Map<String, MethodModel> byId = new HashMap<>();
+        c.methods().forEach(m -> byId.put(name(m) + m.methodType().stringValue(), m));
+        UnaryOperator<String> jvmName = n -> renames.getOrDefault(n, n);
+        ArrayDeque<String> todo = new ArrayDeque<>(List.of("<clinit>()V"));
+        Set<String> seen = new HashSet<>();
+        StringBuilder s = new StringBuilder();
+        while (!todo.isEmpty()) {
+            String id = todo.poll();
+            MethodModel m = byId.get(id);
+            if (!seen.add(id) || m == null || m.code().isEmpty()) {
+                continue;
+            }
+            s.append(jvmName.apply(name(m)))
+                    .append(m.methodType().stringValue())
+                    .append(m.flags().has(AccessFlag.STATIC) ? " static\n" : "\n")
+                    .append(canonical(m, host, jvmName));
+            for (CodeElement e : m.code().get()) {
+                switch (e) {
+                    case InvokeInstruction i
+                    when i.owner().asInternalName().equals(host) ->
+                        todo.add(i.name().stringValue() + i.type().stringValue());
+                    case InvokeDynamicInstruction d -> {
+                        for (ConstantDesc arg : d.bootstrapArgs()) {
+                            if (arg instanceof DirectMethodHandleDesc h
+                                    && internalName(h.owner()).equals(host)) {
+                                todo.add(h.methodName() + h.lookupDescriptor());
+                            }
+                        }
+                    }
+                    case ConstantInstruction k
+                    when k.constantValue() instanceof DirectMethodHandleDesc h
+                            && internalName(h.owner()).equals(host) -> todo.add(h.methodName() + h.lookupDescriptor());
+                    default -> {}
+                }
+            }
+        }
+        return s.toString();
+    }
+
+    /**
      * The code of a method, without line numbers and with lambda method names left out, so a lambda
      * that only moved or got renumbered compares equal.
      */
     static String canonical(MethodModel m, String host) {
+        return canonical(m, host, null);
+    }
+
+    /** As {@link #canonical(MethodModel, String)}, with lambda method names mapped by {@code lambdaName}. */
+    private static String canonical(MethodModel m, String host, UnaryOperator<String> lambdaName) {
         if (m.code().isEmpty()) {
             return "";
         }
@@ -486,7 +559,11 @@ final class SwapPlanner {
                                                         && internalName(h.owner())
                                                                 .equals(host)
                                                         && h.methodName().startsWith("lambda$")
-                                                ? "lambda" + h.lookupDescriptor()
+                                                ? "lambda"
+                                                        + (lambdaName == null
+                                                                ? ""
+                                                                : " " + lambdaName.apply(h.methodName()))
+                                                        + h.lookupDescriptor()
                                                 : arg);
                     }
                 }
