@@ -265,7 +265,7 @@ them as what the code produced. A restore that fails is skipped and logged to `d
 "state"). To turn it off: `-Dtamboui.restoreState=false`.
 
 The state is saved in `target/tamboui-dev/app-state.bin`, read once by the next run and then
-deleted. Its first bytes are a format version (`TDS2` since the 250 ms limit; 0.1.0 writes
+deleted. Its first bytes are a format version (`TDS3` *(unreleased)*; 0.1.0 writes
 `TDS1`), and a file of another version is ignored, so after updating DevTools the first
 restart simply starts fresh. Values such as `LocalDate` or `BigDecimal` are stored with Java
 serialization, and reading them back can only create JDK value classes *(unreleased)*: a
