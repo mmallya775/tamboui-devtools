@@ -58,6 +58,12 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 
 ### Fixed
 
+- Editing a constructor or a field initializer (`int step = 1;` → `5`) was hot-swapped, so
+  objects that already existed, such as a view created once at startup, kept the old values and
+  the edit never showed. It now restarts the app; the state comes back and the edited value wins.
+  Method bodies are still hot-swapped.
+- Adding many constants to a class, or a build without debug information (`-g`), could make an
+  unchanged static initializer look changed and restart the app needlessly.
 - Hot swap kept the old values when a static initializer changed (an edited `static final`
   list or style, enum constants, a new case in a switch on an enum): it now restarts.
 - Reordering anonymous classes could make an existing object run another class's code; it now
