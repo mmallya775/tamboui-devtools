@@ -134,12 +134,46 @@ final class StateCapture {
     final List<Object> live = new ArrayList<>();
 
     private final IdentityHashMap<Object, Ref> ids = new IdentityHashMap<>();
+    /** Objects of an earlier capture → their node id there, or null. */
+    private final Map<Object, Integer> origins;
+
     private final ArrayDeque<Node> pending = new ArrayDeque<>();
     private final long deadline;
     private int visited;
 
-    private StateCapture(long budgetNanos) {
+    private StateCapture(long budgetNanos, Map<Object, Integer> origins) {
         this.deadline = System.nanoTime() + budgetNanos;
+        this.origins = origins;
+    }
+
+    /**
+     * The objects of a capture, held weakly (they are not kept alive for it): a later capture of the
+     * same objects records which node each of its nodes was in this one ({@link Node#origin}).
+     */
+    static final class Identities {
+        private final List<java.lang.ref.WeakReference<Object>> objects;
+
+        private Identities(List<Object> live) {
+            objects = new ArrayList<>(live.size());
+            for (Object o : live) {
+                objects.add(new java.lang.ref.WeakReference<>(o));
+            }
+        }
+
+        Map<Object, Integer> resolve() {
+            Map<Object, Integer> map = new IdentityHashMap<>(objects.size());
+            for (int i = 0; i < objects.size(); i++) {
+                Object o = objects.get(i).get();
+                if (o != null) {
+                    map.putIfAbsent(o, i);
+                }
+            }
+            return map;
+        }
+    }
+
+    Identities identities() {
+        return new Identities(live);
     }
 
     /**
@@ -158,7 +192,17 @@ final class StateCapture {
      *     takes longer than the budget
      */
     static StateCapture capture(List<?> roots, long budgetNanos) {
-        StateCapture c = new StateCapture(budgetNanos);
+        return capture(roots, budgetNanos, null);
+    }
+
+    /**
+     * Captures everything reachable from the roots, giving up after the time budget, and records
+     * which node of an earlier capture each object had.
+     *
+     * @param earlier the objects of the earlier capture, or null
+     */
+    static StateCapture capture(List<?> roots, long budgetNanos, Identities earlier) {
+        StateCapture c = new StateCapture(budgetNanos, earlier == null ? null : earlier.resolve());
         for (Object root : roots) {
             c.snapshot.roots.add(c.value(root));
         }
@@ -221,6 +265,9 @@ final class StateCapture {
         Node n = snapshot.newNode(kind, kind == Kind.LAMBDA ? lambdaHost(type) : type.getName());
         ref = new Ref(n.id);
         ids.put(o, ref);
+        if (origins != null) {
+            n.origin = origins.getOrDefault(o, -1);
+        }
         live.add(o);
         if (kind != Kind.OPAQUE) {
             pending.add(n);
@@ -360,16 +407,23 @@ final class StateCapture {
     private static boolean isExcluded(Class<?> type) {
         Class<?> named = type.isArray() ? type.getComponentType() : type;
         String name = named.getName();
-        for (String excluded : EXCLUDED_NAMES) {
-            if (excluded.endsWith(".") ? name.startsWith(excluded) : name.equals(excluded)) {
-                return true;
-            }
+        if (isExcludedName(name)) {
+            return true;
         }
         if (name.startsWith("io.github.mmallya775.tamboui.devtools.") && isOwn(named)) {
             return true; // DevTools itself, e.g. the status badge
         }
         for (Class<?> excluded : EXCLUDED_TYPES) {
             if (excluded.isAssignableFrom(type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean isExcludedName(String name) {
+        for (String excluded : EXCLUDED_NAMES) {
+            if (excluded.endsWith(".") ? name.startsWith(excluded) : name.equals(excluded)) {
                 return true;
             }
         }

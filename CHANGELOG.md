@@ -78,6 +78,18 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   collections with their own comparator came back in natural order, and anonymous or local classes
   could come back as another class (both are now left as the new code creates them); one run
   skipped by the capture limit shifted the saved state of the others.
+- State restore, found by fuzz testing with random object graphs: a `HashSet` or `Set.of` of app
+  objects was never restored (its order differs between runs, which looked like a code change);
+  collections inside a restored list or map came back with the new run's contents; a reference to
+  another element than the code's (`selected = items.get(1)`) merged the wrong objects; synchronized
+  and singleton collections came back unmodifiable; a collection that couldn't be fully restored
+  could be left half filled. Objects are now matched one to one across runs. The saved-state file
+  format is now version `TDS3`.
+- A toolkit app restarted shortly after it started showed an error screen (a
+  `NullPointerException` on `runner()`): the restore wrote the last run's runner, cleared when that
+  run ended, over the new run's.
+- A damaged `DevState` file could make startup allocate gigabytes and fail with
+  `OutOfMemoryError`; it now starts from the initial values.
 - `DevState` save failures printed over the app and dropped every other value; each value is now
   saved on its own and failures go to `dev.log`.
 

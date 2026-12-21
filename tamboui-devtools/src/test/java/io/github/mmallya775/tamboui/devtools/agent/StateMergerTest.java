@@ -86,6 +86,15 @@ class StateMergerTest {
         return roundTrip(StateCapture.capture(Arrays.asList(roots)).snapshot);
     }
 
+    /** A capture of the run's start, as AutoRestore takes it: {@link #snapLast} matches objects with it. */
+    private static StateCapture start(Object... roots) {
+        return StateCapture.capture(Arrays.asList(roots));
+    }
+
+    private static StateSnapshot snapLast(StateCapture start, Object... roots) {
+        return roundTrip(StateCapture.capture(Arrays.asList(roots), Long.MAX_VALUE / 2, start.identities()).snapshot);
+    }
+
     private static StateSnapshot roundTrip(StateSnapshot s) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -510,6 +519,11 @@ class StateMergerTest {
     static class Tag implements Comparable<Tag> {
         String name;
 
+        @Override
+        public String toString() {
+            return name;
+        }
+
         Tag(String name) {
             this.name = name;
         }
@@ -718,5 +732,296 @@ class StateMergerTest {
         restore(base, last, fresh);
         assertEquals(new Range(0, 3), fresh.range);
         assertEquals(1, fresh.count);
+    }
+
+    static class Picks {
+        final Set<Item> picked = new java.util.HashSet<>();
+
+        Picks() {
+            for (int i = 0; i < 20; i++) {
+                picked.add(new Item("item" + i));
+            }
+        }
+    }
+
+    @Test
+    void hashedCollectionsAreComparedWithTheBaseWhateverTheirIterationOrder() {
+        // Identity hash codes (and the salt of Set.of / Map.of) differ between runs: the same
+        // elements come in another order, which is not a change of the code.
+        Picks old = new Picks();
+        StateSnapshot base = snap(old);
+        old.picked.removeIf(item -> item.name.equals("item7"));
+        StateSnapshot last = snap(old);
+
+        Picks fresh = new Picks();
+        restore(base, last, fresh);
+        assertEquals(19, fresh.picked.size());
+        assertTrue(fresh.picked.stream().noneMatch(item -> item.name.equals("item7")));
+    }
+
+    static class Shelf {
+        final List<List<String>> rows = new ArrayList<>(List.of(new ArrayList<>(List.of("a"))));
+        final List<AtomicInteger> counters = new ArrayList<>(List.of(new AtomicInteger()));
+    }
+
+    @Test
+    void collectionsInsideARestoredCollectionGetTheirContentsBack() {
+        Shelf old = new Shelf();
+        StateSnapshot base = snap(old);
+        old.rows.get(0).add("b");
+        old.rows.add(new ArrayList<>());
+        old.counters.get(0).set(4);
+        old.counters.add(new AtomicInteger(9));
+        StateSnapshot last = snap(old);
+
+        Shelf fresh = new Shelf();
+        restore(base, last, fresh);
+        assertEquals(List.of(List.of("a", "b"), List.of()), fresh.rows);
+        assertEquals(
+                List.of(4, 9), fresh.counters.stream().map(AtomicInteger::get).toList());
+    }
+
+    @Test
+    void jdkWrappersComeBackAsTheSameKindOfCollection() {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        for (Object value : List.<Object>of(
+                java.util.Collections.synchronizedList(new ArrayList<>(List.of("a"))),
+                java.util.Collections.synchronizedList(new java.util.LinkedList<>(List.of("a"))),
+                java.util.Collections.synchronizedSet(new java.util.HashSet<>(Set.of("a"))),
+                java.util.Collections.synchronizedMap(new HashMap<>(Map.of("a", 1))),
+                java.util.Collections.synchronizedSortedMap(new TreeMap<>(Map.of("a", 1))),
+                java.util.Collections.unmodifiableList(new java.util.LinkedList<>(List.of("a"))),
+                java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(Set.of("a"))),
+                java.util.Collections.singletonList("a"),
+                java.util.Collections.singleton("a"),
+                java.util.Collections.singletonMap("a", 1),
+                java.util.Collections.emptyList(),
+                java.util.Collections.emptySet(),
+                java.util.Collections.emptyMap(),
+                java.util.stream.Stream.of("a", null).toList())) {
+            old.value = value;
+            Holder fresh = new Holder();
+            restore(base, snap(old), fresh);
+            assertEquals(value, fresh.value);
+            assertEquals(value.getClass(), fresh.value.getClass(), "same kind: modifiable, synchronized, sorted...");
+        }
+    }
+
+    static class Index {
+        final Tag current = new Tag("a");
+        Object byTag;
+        Object sorted;
+        Object queue;
+    }
+
+    @Test
+    void newHashedAndSortedCollectionsHoldingRestoredObjectsAreIndexedByTheirFinalState() {
+        Index old = new Index();
+        StateSnapshot base = snap(old);
+        old.current.name = "z";
+        old.byTag = new HashMap<>(Map.of(old.current, 1));
+        old.sorted = new java.util.TreeSet<>(List.of(old.current, new Tag("m")));
+        old.queue = new java.util.PriorityQueue<>(List.of(old.current, new Tag("m")));
+        StateSnapshot last = snap(old);
+
+        Index fresh = new Index();
+        restore(base, last, fresh);
+        assertEquals("z", fresh.current.name);
+        assertEquals(1, ((Map<?, ?>) fresh.byTag).get(fresh.current), "found by the restored name's hash code");
+        assertEquals("m", ((java.util.TreeSet<?>) fresh.sorted).first().toString());
+        assertEquals("m", ((java.util.PriorityQueue<?>) fresh.queue).peek().toString());
+    }
+
+    static class Selection {
+        final List<Item> items = new ArrayList<>(List.of(new Item("a"), new Item("b")));
+        Item selected = items.get(0);
+    }
+
+    /** The same with the reference declared before what it points into. */
+    static class SelectionFirst {
+        Item selected;
+        final List<Item> items = new ArrayList<>(List.of(new Item("a"), new Item("b")));
+
+        SelectionFirst() {
+            selected = items.get(0);
+        }
+    }
+
+    @Test
+    void aReferenceToAnotherObjectThanTheCodesPointsToThatObject() {
+        Selection old = new Selection();
+        StateCapture start = start(old);
+        StateSnapshot base = roundTrip(start.snapshot);
+        old.selected = old.items.get(1);
+        StateSnapshot last = snapLast(start, old);
+        Selection fresh = new Selection();
+        restore(base, last, fresh);
+        assertSame(fresh.items.get(1), fresh.selected);
+        assertEquals(List.of("a", "b"), fresh.items.stream().map(i -> i.name).toList());
+
+        SelectionFirst oldFirst = new SelectionFirst();
+        StateCapture startFirst = start(oldFirst);
+        StateSnapshot baseFirst = roundTrip(startFirst.snapshot);
+        oldFirst.selected = oldFirst.items.get(1);
+        StateSnapshot lastFirst = snapLast(startFirst, oldFirst);
+        SelectionFirst freshFirst = new SelectionFirst();
+        restore(baseFirst, lastFirst, freshFirst);
+        assertSame(freshFirst.items.get(1), freshFirst.selected);
+        assertEquals(
+                List.of("a", "b"), freshFirst.items.stream().map(i -> i.name).toList());
+    }
+
+    static class Ring {
+        Ring next = this;
+        int value;
+    }
+
+    @Test
+    void aSelfReferenceReplacedAtRuntimeIsRestored() {
+        Ring old = new Ring();
+        StateSnapshot base = snap(old);
+        old.next = new Ring();
+        old.next.value = 5;
+        StateSnapshot last = snap(old);
+        Ring fresh = new Ring();
+        restore(base, last, fresh);
+        assertNotSame(fresh, fresh.next);
+        assertEquals(5, fresh.next.value);
+        assertEquals(0, fresh.value);
+    }
+
+    static class Back {
+        Object owner;
+    }
+
+    record Wrapper(Back back) {}
+
+    @Test
+    void aCycleThroughAnImmutableObjectNeverDuplicatesIt() {
+        // the record can only be created after its contents, which point back at it
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        Back back = new Back();
+        Wrapper wrapper = new Wrapper(back);
+        back.owner = wrapper;
+        old.value = wrapper;
+        StateSnapshot last = snap(old);
+
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        Wrapper restored = (Wrapper) fresh.value;
+        assertTrue(
+                restored.back().owner == null || restored.back().owner == restored,
+                "skipped, or the same record: never a second copy");
+    }
+
+    static class Two {
+        Object first;
+        Object second;
+    }
+
+    @Test
+    void aCollectionThatCantBeRestoredWhollyIsNotRestoredAtAll() {
+        Two old = new Two();
+        StateSnapshot base = snap(old);
+        Map<String, Object> shared = new HashMap<>();
+        shared.put("count", 1);
+        shared.put("worker", new Thread(() -> {})); // can't be recreated
+        old.first = shared;
+        old.second = shared;
+        StateSnapshot last = snap(old);
+
+        Two fresh = new Two();
+        restore(base, last, fresh);
+        assertNull(fresh.first, "not a map without the entry it can't restore");
+        assertNull(fresh.second);
+    }
+
+    static class ByIdentity {
+        static final String KEY = "key";
+        final Map<Object, Integer> counts = new java.util.IdentityHashMap<>();
+        Object restored;
+    }
+
+    @Test
+    void identityMapsKeyedByValuesAreNotRestored() {
+        // the restored strings would be other objects than the app's constants: lookups would miss
+        ByIdentity old = new ByIdentity();
+        StateSnapshot base = snap(old);
+        old.counts.put(ByIdentity.KEY, 3);
+        old.restored = new java.util.IdentityHashMap<>(Map.of(ByIdentity.KEY, 1));
+        StateSnapshot last = snap(old);
+        ByIdentity fresh = new ByIdentity();
+        restore(base, last, fresh);
+        assertTrue(fresh.counts.isEmpty() || Integer.valueOf(3).equals(fresh.counts.get(ByIdentity.KEY)));
+        assertTrue(fresh.restored == null || ((Map<?, ?>) fresh.restored).get(ByIdentity.KEY) != null);
+    }
+
+    static class Workers {
+        final List<Object> slots = new ArrayList<>(List.of(new Thread(() -> {}), "idle"));
+    }
+
+    @Test
+    void aCollectionHoldingInfrastructureIsRestoredAroundIt() {
+        Workers old = new Workers();
+        StateSnapshot base = snap(old);
+        old.slots.set(1, "busy");
+        old.slots.add("queued");
+        StateSnapshot last = snap(old);
+        Workers fresh = new Workers();
+        Object thread = fresh.slots.get(0);
+        restore(base, last, fresh);
+        assertEquals(List.of(thread, "busy", "queued"), fresh.slots, "this run's thread where the last run had one");
+    }
+
+    /** Like Toolkit's ToolkitApp: the framework sets its runner for the run, and clears it at the end. */
+    static class FrameworkApp {
+        Object runner;
+        int count;
+    }
+
+    @Test
+    void aFieldHoldingInfrastructureInThisRunIsNeverOverwritten() {
+        FrameworkApp old = new FrameworkApp();
+        old.runner = new Thread(() -> {});
+        StateSnapshot base = snap(old);
+        old.count = 2;
+        old.runner = null; // cleared as the last run ended
+        StateSnapshot last = snap(old);
+
+        FrameworkApp fresh = new FrameworkApp();
+        Thread runner = new Thread(() -> {});
+        fresh.runner = runner;
+        restore(base, last, fresh);
+        assertSame(runner, fresh.runner);
+        assertEquals(2, fresh.count);
+    }
+
+    @Test
+    void aSerializedValueClaimingAHugeArrayIsNotAllocated() {
+        Holder old = new Holder();
+        StateSnapshot base = snap(old);
+        java.util.BitSet bits = new java.util.BitSet();
+        bits.set(0, 64 * 3); // a long[3] in its serial form
+        old.value = bits;
+        StateSnapshot last = snap(old);
+        for (StateSnapshot.Node n : last.nodes) {
+            if (n.kind == StateSnapshot.Kind.VALUE) {
+                byte[] b = n.bytes;
+                for (int i = 0; i + 4 <= b.length; i++) { // the array length, 3, before the longs
+                    if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 0 && b[i + 3] == 3 && i + 4 + 24 == b.length - 1) {
+                        b[i] = 0x7f;
+                        b[i + 1] = (byte) 0xff;
+                    }
+                }
+            }
+        }
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        Holder fresh = new Holder();
+        restore(base, last, fresh);
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        assertTrue(allocated < 64L * 1024 * 1024, "allocated " + allocated);
     }
 }

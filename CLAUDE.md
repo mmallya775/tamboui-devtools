@@ -214,7 +214,14 @@ edits win over old runtime values. All writes are planned first and applied at t
 
 - When something is restored that shouldn't be (a cache, a clock value, a per-frame registry of a
   library), add its class to `StateCapture`'s exclusion list. Apps opt fields out with `transient`.
-- The roots and the run index are matched by position; classes and fields by name. A run whose
+- The roots and the run index are matched by position; classes and fields by name. Objects are
+  matched one to one: the last capture records, for each object that existed at its run's start,
+  its node in the base (by identity, held weakly), so it stands for this run's object at the same
+  place as that base node; the others are matched by path. Hashed collections are compared and
+  matched by content, never by iteration order (identity hash codes and `Set.of`'s salt differ
+  between runs).
+- A container (collection, array, record, optional) is only created when all its items can be:
+  never half filled. JDK wrappers come back as the same kind (synchronized, unmodifiable, sorted). A run whose
   state couldn't be captured keeps its position with a placeholder.
 - Objects that wouldn't come back the same are never recreated, only updated when the new run
   has them: views of JDK collections (they show their restored backing collection), sorted
@@ -226,7 +233,7 @@ edits win over old runtime values. All writes are planned first and applied at t
 - Keep it fast: capture ~1 ms and restore ~5-25 ms for typical apps (logged in `dev.log`). A
   capture gives up after 250 ms (`AutoRestore.DEFAULT_BUDGET_NANOS`) or 250,000 objects and logs
   that the state wasn't kept.
-- `app-state.bin` starts with a format version (`AutoRestore.MAGIC`, now `TDS2`); files of another
+- `app-state.bin` starts with a format version (`AutoRestore.MAGIC`, now `TDS3`); files of another
   version are ignored. Change the magic whenever the binary format changes.
 - Saved bytes are untrusted input. Java-serialized values in `app-state.bin` are read with a
   filter that allows only `StateCapture.isValueClass`, and the `DevState` file with one that

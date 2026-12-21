@@ -11,6 +11,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.RecordComponent;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -24,6 +25,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -61,6 +64,19 @@ final class StateMerger {
     /** Node id in {@link #last} → the object that stands for it in this run. */
     private final Map<Integer, Object> objectFor = new HashMap<>();
 
+    /** Node id in {@link #current} → the node of {@link #last} it stands for (one to one with the above). */
+    private final Map<Integer, Integer> lastFor = new HashMap<>();
+
+    /** Object of this run → its node id. */
+    private final Map<Object, Integer> currentIds = new java.util.IdentityHashMap<>();
+
+    /** Node id in {@link #current} → the value at the same place in {@link #base}, where they line up. */
+    private final Map<Integer, Object> baseFor = new HashMap<>();
+
+    /** Result of merging a node of this run with one of the last run, by pair of ids. */
+    private final Map<Long, Object> pairResults = new HashMap<>();
+
+    private final Set<Long> pairsInProgress = new HashSet<>();
     private final Set<Integer> merged = new HashSet<>();
     private final Set<Integer> recordsInProgress = new HashSet<>();
     private final Map<Long, Boolean> equalToLast = new HashMap<>();
@@ -163,6 +179,11 @@ final class StateMerger {
      * find it. They are filled again from their own elements.
      */
     private void reindex() {
+        int restored = applied; // re-indexing restores no value
+        for (Object collection : created) {
+            reindex(collection);
+        }
+        applied = restored;
         for (Node n : current.nodes) {
             boolean ordered = n.kind == Kind.SET
                     || n.kind == Kind.MAP
@@ -179,29 +200,43 @@ final class StateMerger {
                 continue;
             }
             int before = applied; // not a restored value
-            try {
-                if (live.get(n.id) instanceof Map<?, ?> map) {
-                    @SuppressWarnings("unchecked")
-                    Map<Object, Object> m = (Map<Object, Object>) map;
-                    List<Object> pairs = new ArrayList<>();
-                    m.forEach((k, v) -> {
-                        pairs.add(k);
-                        pairs.add(v);
-                    });
-                    refill(m, pairs);
-                } else if (live.get(n.id) instanceof Collection<?> collection) {
-                    @SuppressWarnings("unchecked")
-                    Collection<Object> c = (Collection<Object>) collection;
-                    refill(c, new ArrayList<>(c));
-                }
-            } catch (RuntimeException e) {
-                // left as it was
-            }
+            reindex(live.get(n.id));
             applied = before;
         }
     }
 
+    /** Fills a hashed or sorted collection again with its own elements. */
+    private void reindex(Object collection) {
+        try {
+            if (collection instanceof Map<?, ?> map) {
+                @SuppressWarnings("unchecked")
+                Map<Object, Object> m = (Map<Object, Object>) map;
+                List<Object> pairs = new ArrayList<>();
+                m.forEach((k, v) -> {
+                    pairs.add(k);
+                    pairs.add(v);
+                });
+                refill(m, pairs);
+            } else if (collection instanceof Collection<?> c && !(c instanceof List<?>)) {
+                @SuppressWarnings("unchecked")
+                Collection<Object> items = (Collection<Object>) c;
+                refill(items, new ArrayList<>(items));
+            }
+        } catch (RuntimeException e) {
+            // left as it was
+        }
+    }
+
     private void plan() {
+        for (int i = 0; i < live.size(); i++) {
+            currentIds.putIfAbsent(live.get(i), i);
+        }
+        if (base != null) {
+            for (int i = 0; i < Math.min(current.roots.size(), base.roots.size()); i++) {
+                pairBase(current.roots.get(i), base.roots.get(i));
+            }
+        }
+        pairByIdentity();
         int roots = Math.min(current.roots.size(), last.roots.size());
         for (int i = 0; i < roots; i++) {
             pair(current.roots.get(i), last.roots.get(i));
@@ -221,41 +256,168 @@ final class StateMerger {
                 && (a.kind != Kind.LAMBDA || a.fields.keySet().equals(b.fields.keySet()));
     }
 
+    /**
+     * Lets an object of this run stand for a node of the last run, unless either already stands for
+     * (or is stood for by) another: a reference that points elsewhere than the code's must not merge
+     * one object into another.
+     */
+    private boolean tryPair(Node c, Node l) {
+        Integer paired = lastFor.get(c.id);
+        Object existing = objectFor.get(l.id);
+        Object target = live.get(c.id);
+        if (paired != null || existing != null) {
+            return paired != null && paired == l.id && existing == target;
+        }
+        if (!sameShape(c, l)) {
+            return false;
+        }
+        lastFor.put(c.id, l.id);
+        objectFor.put(l.id, target);
+        return true;
+    }
+
+    /** Whether the two stand for other objects than each other, so they are not the same object. */
+    private boolean pairedElsewhere(Node c, Node l) {
+        Integer paired = lastFor.get(c.id);
+        Object existing = objectFor.get(l.id);
+        return (paired != null && paired != l.id) || (existing != null && existing != live.get(c.id));
+    }
+
+    /**
+     * The objects of the last run that were already there when it started (captured with their
+     * {@link Node#origin} in the base) stand for the object of this run at the same place as that
+     * base object: the code created both.
+     */
+    private void pairByIdentity() {
+        if (base == null || baseFor.isEmpty()) {
+            return;
+        }
+        Map<Integer, Integer> currentForBase = new HashMap<>();
+        baseFor.forEach((c, b) -> currentForBase.putIfAbsent(((Ref) b).id(), c));
+        for (Node l : last.nodes) {
+            Integer c = l.origin >= 0 ? currentForBase.get(l.origin) : null;
+            if (c != null) {
+                tryPair(current.nodes.get(c), l);
+            }
+        }
+    }
+
     /** Records which object of this run stands for which node of the last run, where they line up. */
     private void pair(Object cv, Object lv) {
-        if (!(cv instanceof Ref cr) || !(lv instanceof Ref lr)) {
-            return;
-        }
-        Node c = current.node(cr);
-        Node l = last.node(lr);
-        if (c.kind == Kind.OPAQUE || !sameShape(c, l) || objectFor.containsKey(l.id)) {
-            return;
-        }
-        objectFor.put(l.id, live.get(c.id));
-        switch (c.kind) {
-            case OBJECT, RECORD, LAMBDA -> {
-                for (Map.Entry<String, Object> f : c.fields.entrySet()) {
-                    if (l.fields.containsKey(f.getKey())) {
-                        pair(f.getValue(), l.fields.get(f.getKey()));
+        walk(last, cv, lv, equalToLast, this::tryPair);
+    }
+
+    private final Set<Integer> baseTaken = new HashSet<>();
+
+    /** Records which node of the base stands at the same place as each node of this run (one to one). */
+    private void pairBase(Object cv, Object bv) {
+        walk(base, cv, bv, equalToBase, (c, b) -> {
+            if (baseFor.containsKey(c.id) || !sameShape(c, b) || !baseTaken.add(b.id)) {
+                return false;
+            }
+            baseFor.put(c.id, new Ref(b.id));
+            return true;
+        });
+    }
+
+    /**
+     * Walks two graphs side by side, breadth first (the shortest path to an object decides), and
+     * offers each pair of nodes found at the same place to {@code accept}; the walk goes on below
+     * the pairs it accepts. Fields correspond by name, items of lists and arrays by position,
+     * elements of sets and keys of maps by position where the order is kept and by content where it
+     * is not, values of maps by key.
+     */
+    private void walk(
+            StateSnapshot other,
+            Object cv,
+            Object ov,
+            Map<Long, Boolean> memo,
+            java.util.function.BiPredicate<Node, Node> accept) {
+        ArrayDeque<Object[]> work = new ArrayDeque<>();
+        work.add(new Object[] {cv, ov});
+        Set<Long> seen = new HashSet<>();
+        Object[] w;
+        while ((w = work.poll()) != null) {
+            if (!(w[0] instanceof Ref cr) || !(w[1] instanceof Ref or)) {
+                continue;
+            }
+            Node c = current.node(cr);
+            Node o = other.node(or);
+            if (!seen.add(((long) c.id << 32) | o.id) || c.kind != o.kind || !accept.test(c, o)) {
+                continue;
+            }
+            switch (c.kind) {
+                case OBJECT, RECORD, LAMBDA -> {
+                    for (Map.Entry<String, Object> f : c.fields.entrySet()) {
+                        if (o.fields.containsKey(f.getKey())) {
+                            work.add(new Object[] {f.getValue(), o.fields.get(f.getKey())});
+                        }
                     }
                 }
-            }
-            case LIST, ARRAY, ATOMIC, OPTIONAL -> {
-                for (int i = 0; i < Math.min(c.items.size(), l.items.size()); i++) {
-                    pair(c.items.get(i), l.items.get(i));
-                }
-            }
-            case MAP -> {
-                Map<Object, Object> values = leafKeyed(c);
-                for (int i = 0; i + 1 < l.items.size(); i += 2) {
-                    Object key = l.items.get(i);
-                    if (!(key instanceof Ref) && values.containsKey(key)) {
-                        pair(values.get(key), l.items.get(i + 1));
+                case LIST, ARRAY, ATOMIC, OPTIONAL, SET -> {
+                    if (unordered(c)) {
+                        for (int[] m : matchByContent(c, other, o, 1, memo)) {
+                            work.add(new Object[] {c.items.get(m[0]), o.items.get(m[1])});
+                        }
+                    } else {
+                        for (int i = 0; i < Math.min(c.items.size(), o.items.size()); i++) {
+                            work.add(new Object[] {c.items.get(i), o.items.get(i)});
+                        }
                     }
                 }
+                case MAP -> {
+                    Map<Object, Object> values = leafKeyed(c);
+                    for (int i = 0; i + 1 < o.items.size(); i += 2) {
+                        Object key = o.items.get(i);
+                        if (!(key instanceof Ref) && values.containsKey(key)) {
+                            work.add(new Object[] {values.get(key), o.items.get(i + 1)});
+                        }
+                    }
+                    List<int[]> keys = new ArrayList<>();
+                    if (unordered(c)) {
+                        keys = matchByContent(c, other, o, 2, memo);
+                    } else {
+                        for (int i = 0; i + 1 < Math.min(c.items.size(), o.items.size()); i += 2) {
+                            keys.add(new int[] {i, i});
+                        }
+                    }
+                    for (int[] m : keys) {
+                        if (c.items.get(m[0]) instanceof Ref && o.items.get(m[1]) instanceof Ref) {
+                            work.add(new Object[] {c.items.get(m[0]), o.items.get(m[1])});
+                            work.add(new Object[] {c.items.get(m[0] + 1), o.items.get(m[1] + 1)});
+                        }
+                    }
+                }
+                default -> {}
             }
-            default -> {}
         }
+    }
+
+    /**
+     * Positions of equal items (map: keys) holding objects in two collections whose order isn't
+     * kept, each matched at most once.
+     */
+    private List<int[]> matchByContent(Node c, StateSnapshot other, Node o, int step, Map<Long, Boolean> memo) {
+        List<int[]> matches = new ArrayList<>();
+        List<Integer> candidates = new ArrayList<>();
+        for (int j = 0; j < o.items.size(); j += step) {
+            if (o.items.get(j) instanceof Ref) {
+                candidates.add(j);
+            }
+        }
+        long budget = MAX_UNORDERED_PAIRS;
+        for (int i = 0; i < c.items.size() && !candidates.isEmpty(); i += step) {
+            if (!(c.items.get(i) instanceof Ref)) {
+                continue;
+            }
+            for (int k = 0; k < candidates.size() && budget-- > 0; k++) {
+                if (equal(current, c.items.get(i), other, o.items.get(candidates.get(k)), memo)) {
+                    matches.add(new int[] {i, candidates.remove(k)});
+                    break;
+                }
+            }
+        }
+        return matches;
     }
 
     private static Map<Object, Object> leafKeyed(Node map) {
@@ -275,10 +437,40 @@ final class StateMerger {
      *     value to store instead
      */
     private Object merge(Object cv, Object lv, Object bv) {
+        if (!(cv instanceof Ref cr) || !(lv instanceof Ref lr)) {
+            return mergeValues(cv, lv, bv);
+        }
+        // Once per pair of objects, also when reached on several paths; a pair reached again while
+        // it is being merged (a cycle) is the object being updated in place.
+        long key = ((long) cr.id() << 32) | (lr.id() & 0xffffffffL);
+        Object known = pairResults.get(key);
+        if (known != null) {
+            return known;
+        }
+        if (!pairsInProgress.add(key)) {
+            return KEEP;
+        }
+        try {
+            Object r = mergeValues(cv, lv, bv);
+            pairResults.put(key, r);
+            return r;
+        } finally {
+            pairsInProgress.remove(key);
+        }
+    }
+
+    private Object mergeValues(Object cv, Object lv, Object bv) {
+        if (cv instanceof Ref cr && current.node(cr).kind == Kind.OPAQUE) {
+            // Infrastructure of this run (a runner, a thread...) stays, whatever the last run had
+            // there: often null, as frameworks clear such fields when their run ends.
+            return KEEP;
+        }
+        boolean otherObject = false;
         if (cv instanceof Ref cr && lv instanceof Ref lr) {
             Node c = current.node(cr);
             Node l = last.node(lr);
-            if (sameShape(c, l)) {
+            otherObject = pairedElsewhere(c, l);
+            if (!otherObject && sameShape(c, l) && (c.kind == Kind.OPAQUE || tryPair(c, l))) {
                 Node b = bv instanceof Ref br && base != null ? base.node(br) : null;
                 if (b != null && !sameShape(c, b)) {
                     b = null;
@@ -308,10 +500,13 @@ final class StateMerger {
                 }
             }
         }
-        if (equal(current, cv, last, lv, equalToLast)) {
+        if (!otherObject && equal(current, cv, last, lv, equalToLast)) {
+            if (cv instanceof Ref cr && lv instanceof Ref lr) {
+                tryPair(current.node(cr), last.node(lr));
+            }
             return KEEP;
         }
-        if (bv != ABSENT && !equal(current, cv, base, bv, equalToBase)) {
+        if (bv != ABSENT && !sameAsBase(cv, bv)) {
             return KEEP; // the edited code produces something else now: the code wins
         }
         try {
@@ -319,6 +514,20 @@ final class StateMerger {
         } catch (Unrestorable e) {
             return KEEP;
         }
+    }
+
+    /**
+     * Whether a value of this run is what the base had at the same place, so the code didn't change
+     * it: equal, and not an object that stands for another object of the base.
+     */
+    private boolean sameAsBase(Object cv, Object bv) {
+        if (cv instanceof Ref cr
+                && bv instanceof Ref br
+                && baseFor.get(cr.id()) instanceof Ref paired
+                && paired.id() != br.id()) {
+            return false;
+        }
+        return equal(current, cv, base, bv, equalToBase);
     }
 
     private static Object item(Node n, int i) {
@@ -330,7 +539,6 @@ final class StateMerger {
             return;
         }
         Object target = live.get(c.id);
-        objectFor.putIfAbsent(l.id, target);
         // Captured values of lambdas are final fields of a hidden class: only their insides change.
         Map<String, Field> table = c.kind == Kind.LAMBDA ? null : StateCapture.fields(target.getClass());
         for (Map.Entry<String, Object> f : c.fields.entrySet()) {
@@ -404,7 +612,10 @@ final class StateMerger {
                 // restored itself: replacing it would detach it from what it shows.
                 throw new Unrestorable();
             }
-            if (c.kind == l.kind && c.type.equals(l.type) && !isUnmodifiable(c.type)) {
+            if (keyedByIdentity(l)) {
+                throw new Unrestorable();
+            }
+            if (c.kind == l.kind && c.type.equals(l.type) && !isUnmodifiable(c.type) && tryPair(c, l)) {
                 Object target = live.get(c.id);
                 switch (c.kind) {
                     case LIST, SET -> {
@@ -416,7 +627,7 @@ final class StateMerger {
                         return KEEP;
                     }
                     case MAP -> {
-                        List<Object> items = mergedMapItems(c, l);
+                        List<Object> items = mergedMapItems(c, l, b != null && sameShape(c, b) ? b : null);
                         objectFor.put(l.id, target);
                         @SuppressWarnings("unchecked")
                         Map<Object, Object> map = (Map<Object, Object>) target;
@@ -522,14 +733,10 @@ final class StateMerger {
             Object lv = l.items.get(i);
             Object cv = i < c.items.size() ? c.items.get(i) : null;
             if (c.kind != Kind.SET && cv instanceof Ref cr && lv instanceof Ref lr) {
-                Node ci = current.node(cr);
-                Node li = last.node(lr);
-                Object paired = objectFor.get(li.id);
-                boolean inPlace = ci.kind == Kind.OBJECT || ci.kind == Kind.RECORD;
-                if (inPlace && sameShape(ci, li) && (paired == null || paired == live.get(ci.id))) {
-                    Node bi =
-                            b != null && i < b.items.size() && b.items.get(i) instanceof Ref br ? base.node(br) : null;
-                    items.add(mergeElement(ci, li, bi != null && sameShape(ci, bi) ? bi : null));
+                Object bi = b != null && i < b.items.size() ? b.items.get(i) : ABSENT;
+                Object item = mergeItem(cr, lr, bi);
+                if (item != ABSENT) {
+                    items.add(item);
                     continue;
                 }
             }
@@ -539,20 +746,23 @@ final class StateMerger {
     }
 
     /**
-     * This run's element merged with the last run's: an object is updated in place, a record (which
-     * can't be) is rebuilt with the merged components where they differ.
+     * An element of this run's collection updated to the element of the last run at the same place
+     * (in place, or replaced by the merge), or {@link #ABSENT} when they don't correspond.
      */
-    private Object mergeElement(Node c, Node l, Node b) {
-        if (c.kind == Kind.RECORD) {
-            Object r = mergeRecord(c, l, b);
-            return r == KEEP ? live.get(c.id) : r;
+    private Object mergeItem(Ref cr, Ref lr, Object bv) {
+        Node ci = current.node(cr);
+        Node li = last.node(lr);
+        Object target = live.get(ci.id);
+        if (!tryPair(ci, li)) {
+            return ABSENT;
         }
-        mergeObject(c, l, b);
-        return live.get(c.id);
+        Object r = merge(cr, lr, bv);
+        return r == KEEP ? target : r;
     }
 
-    private List<Object> mergedMapItems(Node c, Node l) throws Unrestorable {
+    private List<Object> mergedMapItems(Node c, Node l, Node b) throws Unrestorable {
         Map<Object, Object> currentValues = leafKeyed(c);
+        Map<Object, Object> baseValues = b == null ? Map.of() : leafKeyed(b);
         List<Object> items = new ArrayList<>(l.items.size());
         for (int i = 0; i + 1 < l.items.size(); i += 2) {
             Object key = l.items.get(i);
@@ -560,10 +770,9 @@ final class StateMerger {
             items.add(materialize(key));
             Object cv = key instanceof Ref ? null : currentValues.get(key);
             if (cv instanceof Ref cr && lv instanceof Ref lr) {
-                Node ci = current.node(cr);
-                Node li = last.node(lr);
-                if ((ci.kind == Kind.OBJECT || ci.kind == Kind.RECORD) && sameShape(ci, li)) {
-                    items.add(mergeElement(ci, li, null));
+                Object item = mergeItem(cr, lr, baseValues.getOrDefault(key, ABSENT));
+                if (item != ABSENT) {
+                    items.add(item);
                     continue;
                 }
             }
@@ -642,8 +851,8 @@ final class StateMerger {
                 && Arrays.equals(x.bytes, y.bytes)
                 && x.items.size() == y.items.size()
                 && x.fields.keySet().equals(y.fields.keySet());
-        for (int i = 0; eq && i < x.items.size(); i++) {
-            eq = equal(sa, x.items.get(i), sb, y.items.get(i), memo);
+        if (eq) {
+            eq = equalItems(sa, x, sb, y, memo) || (unordered(x) && equalUnordered(sa, x, sb, y, memo));
         }
         if (eq) {
             for (Map.Entry<String, Object> f : x.fields.entrySet()) {
@@ -655,6 +864,69 @@ final class StateMerger {
         }
         memo.put(key, eq);
         return eq;
+    }
+
+    private static boolean equalItems(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Map<Long, Boolean> memo) {
+        for (int i = 0; i < x.items.size(); i++) {
+            if (!equal(sa, x.items.get(i), sb, y.items.get(i), memo)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Collections whose iteration order is not the same in two runs with the same contents: it
+     * depends on hash codes (identity hash codes of the elements, of enum constants; the per-JVM salt
+     * of {@code Set.of} and {@code Map.of}) or, for priority queues, on the history of the queue.
+     */
+    static boolean unordered(Node n) {
+        String type = n.type;
+        if (n.kind == Kind.LIST) {
+            return type.endsWith("PriorityQueue") || type.endsWith("PriorityBlockingQueue");
+        }
+        if (n.kind != Kind.SET && n.kind != Kind.MAP) {
+            return false;
+        }
+        return !type.contains("Linked")
+                && !type.contains("Tree")
+                && !type.contains("SkipList")
+                && !type.contains("Enum")
+                && !type.contains("Sorted")
+                && !type.contains("Navigable")
+                && !type.contains("Singleton")
+                && !type.contains("Empty");
+    }
+
+    /** Most items compared pairwise in an unordered collection: beyond, it is taken as changed. */
+    private static final int MAX_UNORDERED_PAIRS = 1 << 20;
+
+    /**
+     * The items (map: entries) of two unordered collections, matched regardless of order. Structural
+     * equality is an equivalence, so matching each item with the first equal one left is exact.
+     */
+    private static boolean equalUnordered(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Map<Long, Boolean> memo) {
+        int step = x.kind == Kind.MAP ? 2 : 1;
+        int n = x.items.size() / step;
+        if ((long) n * n > MAX_UNORDERED_PAIRS) {
+            return false;
+        }
+        boolean[] used = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            boolean found = false;
+            for (int j = 0; j < n && !found; j++) {
+                if (used[j]) {
+                    continue;
+                }
+                found = equal(sa, x.items.get(i * step), sb, y.items.get(j * step), memo)
+                        && (step == 1 || equal(sa, x.items.get(i * step + 1), sb, y.items.get(j * step + 1), memo));
+                used[j] = found;
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---- creating objects from the last run ------------------------------------------------------
@@ -675,7 +947,19 @@ final class StateMerger {
         Node n = last.node(v);
         Object existing = objectFor.get(n.id);
         if (existing != null) {
+            Integer id = currentIds.get(existing);
+            if (id != null) {
+                // An object of this run standing for this one (found at the same place in the graph):
+                // it gets the last run's contents, as at that place.
+                Object r = merge(new Ref(id), v, baseFor.getOrDefault(id, ABSENT));
+                return r == KEEP ? existing : r;
+            }
             return existing;
+        }
+        if (n.kind != Kind.OBJECT && n.kind != Kind.RECORD && !restorable(v)) {
+            // Containers are registered before their items (cycles through them): one that would
+            // fail half-way must not be started, other references would get it half filled.
+            throw new Unrestorable();
         }
         try {
             return switch (n.kind) {
@@ -686,14 +970,103 @@ final class StateMerger {
                 case ARRAY -> materializeArray(n);
                 case VALUE -> register(n, deserialize(n.bytes));
                 case ATOMIC -> register(n, newAtomic(n.type, materialize(item(n, 0))));
-                case OPTIONAL -> register(n, Optional.ofNullable(materialize(item(n, 0))));
+                case OPTIONAL -> {
+                    enter(n);
+                    try {
+                        yield register(n, Optional.ofNullable(materialize(item(n, 0))));
+                    } finally {
+                        materializing.remove(n.id);
+                    }
+                }
                 case LAMBDA, OPAQUE -> throw new Unrestorable();
             };
-        } catch (Unrestorable e) {
-            throw e;
         } catch (Exception | LinkageError e) {
+            objectFor.remove(n.id); // what it may have registered is incomplete
             throw new Unrestorable();
         }
+    }
+
+    /** Results of {@link #restorable}; a true one only when known outside of a cycle. */
+    private final Map<Integer, Boolean> restorableMemo = new HashMap<>();
+
+    private final Set<Integer> checking = new HashSet<>();
+
+    /**
+     * Whether a value of the last run can be had in this run: an object standing for it, or one
+     * that can be created with all its contents. Fields of objects aren't required (one that can't
+     * be restored keeps its default value); items of collections, arrays and the like are.
+     */
+    private boolean restorable(Object v) {
+        if (StateCapture.isLeaf(v)) {
+            return true;
+        }
+        if (v instanceof EnumValue e) {
+            try {
+                enumConstant(e);
+                return true;
+            } catch (Unrestorable u) {
+                return false;
+            }
+        }
+        Node n = last.node(v);
+        if (objectFor.containsKey(n.id) || checking.contains(n.id)) {
+            return true; // a cycle: decided where it started
+        }
+        Boolean known = restorableMemo.get(n.id);
+        if (known != null) {
+            return known;
+        }
+        checking.add(n.id);
+        boolean ok;
+        try {
+            ok = switch (n.kind) {
+                case LAMBDA, OPAQUE -> false;
+                case OBJECT -> {
+                    Class<?> type = load(n.type);
+                    yield StateCapture.kindOf(type) == Kind.OBJECT && !type.isAnonymousClass() && !type.isLocalClass();
+                }
+                case RECORD -> load(n.type).isRecord();
+                case VALUE -> true;
+                case LIST, SET, MAP ->
+                    !n.fields.containsKey(StateCapture.COMPARATOR) && !keyedByIdentity(n) && itemsRestorable(n);
+                case ARRAY -> load(n.type).isArray() && itemsRestorable(n);
+                case ATOMIC, OPTIONAL -> itemsRestorable(n);
+            };
+        } catch (ClassNotFoundException | RuntimeException | LinkageError e) {
+            ok = false;
+        } finally {
+            checking.remove(n.id);
+        }
+        if (!ok || checking.isEmpty()) {
+            restorableMemo.put(n.id, ok);
+        }
+        return ok;
+    }
+
+    /**
+     * An identity map with keys that are values (strings, numbers...): restored keys would be other
+     * objects than the ones the app looks them up with.
+     */
+    private static boolean keyedByIdentity(Node n) {
+        if (n.kind != Kind.MAP || !n.type.equals("java.util.IdentityHashMap")) {
+            return false;
+        }
+        for (int i = 0; i < n.items.size(); i += 2) {
+            Object key = n.items.get(i);
+            if (key != null && !(key instanceof Ref) && !(key instanceof EnumValue)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean itemsRestorable(Node n) {
+        for (Object item : n.items) {
+            if (!restorable(item)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Object register(Node n, Object o) {
@@ -752,6 +1125,15 @@ final class StateMerger {
         if (!type.isRecord()) {
             throw new Unrestorable();
         }
+        enter(n);
+        try {
+            return materializeRecord(n, type);
+        } finally {
+            materializing.remove(n.id);
+        }
+    }
+
+    private Object materializeRecord(Node n, Class<?> type) throws Exception {
         RecordComponent[] components = type.getRecordComponents();
         Object[] args = new Object[components.length];
         Class<?>[] types = new Class<?>[components.length];
@@ -776,32 +1158,15 @@ final class StateMerger {
         if (n.fields.containsKey(StateCapture.COMPARATOR)) {
             throw new Unrestorable(); // a new one would sort in natural order
         }
-        List<Object> items = new ArrayList<>(n.items.size());
         Collection<Object> target = newInstance(n.type, Collection.class);
         if (target != null) {
             register(n, target);
-        }
-        for (Object item : n.items) {
-            items.add(materialize(item));
-        }
-        if (target != null) {
-            target.addAll(items);
+            target.addAll(materializeItems(n));
+            created.add(target);
             return target;
         }
-        // Unmodifiable JDK collections have no public constructor: rebuild an equivalent one.
-        boolean set = n.kind == Kind.SET;
-        Set<Object> asSet = new LinkedHashSet<>(items);
-        Object result;
-        if (n.type.startsWith("java.util.ImmutableCollections$") && !items.contains(null)) {
-            result = set ? Set.copyOf(asSet) : List.copyOf(items);
-        } else if (n.type.equals("java.util.Arrays$ArrayList")) {
-            result = Arrays.asList(items.toArray());
-        } else if (n.type.startsWith("java.util.Collections$")) {
-            result = set ? Collections.unmodifiableSet(asSet) : Collections.unmodifiableList(items);
-        } else {
-            throw new Unrestorable();
-        }
-        return register(n, result);
+        // No public constructor (unmodifiable, synchronized... JDK collections): an equivalent one.
+        return register(n, rebuild(n, materializeItems(n)));
     }
 
     private Object materializeMap(Node n) throws Exception {
@@ -811,25 +1176,158 @@ final class StateMerger {
         Map<Object, Object> target = newInstance(n.type, Map.class);
         if (target != null) {
             register(n, target);
-        }
-        Map<Object, Object> copy = target != null ? target : new LinkedHashMap<>();
-        for (int i = 0; i + 1 < n.items.size(); i += 2) {
-            copy.put(materialize(n.items.get(i)), materialize(n.items.get(i + 1)));
-        }
-        if (target != null) {
+            List<Object> items = materializeItems(n);
+            for (int i = 0; i + 1 < items.size(); i += 2) {
+                target.put(items.get(i), items.get(i + 1));
+            }
+            created.add(target);
             return target;
         }
-        Object result;
-        if (n.type.startsWith("java.util.ImmutableCollections$")
-                && !copy.containsKey(null)
-                && !copy.containsValue(null)) {
-            result = Map.copyOf(copy);
-        } else if (n.type.startsWith("java.util.Collections$")) {
-            result = Collections.unmodifiableMap(copy);
-        } else {
+        return register(n, rebuild(n, materializeItems(n)));
+    }
+
+    private final Set<Integer> materializing = new HashSet<>();
+
+    /**
+     * Marks an immutable object (record, optional, unmodifiable collection) as being created. It can
+     * only be created after its contents: reached again through them (a cycle), it can't be had, and
+     * creating a second one would split what was one object.
+     */
+    private void enter(Node n) throws Unrestorable {
+        if (!materializing.add(n.id)) {
             throw new Unrestorable();
         }
-        return register(n, result);
+    }
+
+    private List<Object> materializeItems(Node n) throws Unrestorable {
+        enter(n);
+        try {
+            List<Object> items = new ArrayList<>(n.items.size());
+            for (Object item : n.items) {
+                items.add(materialize(item));
+            }
+            return items;
+        } finally {
+            materializing.remove(n.id);
+        }
+    }
+
+    /**
+     * Hashed and sorted collections created by the restore: elements that are objects of this run
+     * get their fields written after the collection was filled, so it is filled again then.
+     */
+    private final List<Object> created = new ArrayList<>();
+
+    /**
+     * An equivalent of a JDK collection without a public constructor: the same class, around a new
+     * collection of a kind that keeps the order of the items. Anything else is not recreated.
+     */
+    private Object rebuild(Node n, List<Object> items) throws Unrestorable {
+        String type = n.type;
+        boolean nulls = items.contains(null);
+        if (type.equals("java.util.Arrays$ArrayList")) {
+            return Arrays.asList(items.toArray());
+        }
+        if (type.equals("java.util.ImmutableCollections$List12")
+                || type.equals("java.util.ImmutableCollections$ListN")) {
+            return nulls ? new ArrayList<>(items).stream().toList() : List.copyOf(items);
+        }
+        if (type.equals("java.util.ImmutableCollections$Set12")
+                || type.equals("java.util.ImmutableCollections$SetN")
+                || type.equals("java.util.ImmutableCollections$Map1")
+                || type.equals("java.util.ImmutableCollections$MapN")) {
+            // Hashed once and for all: not with elements whose fields the restore writes later.
+            for (int i = 0; i < items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
+                if (nulls || hashMayChange(items.get(i))) {
+                    throw new Unrestorable();
+                }
+            }
+            return n.kind == Kind.MAP ? Map.copyOf(pairs(items, new LinkedHashMap<>())) : Set.copyOf(items);
+        }
+        String prefix = "java.util.Collections$";
+        if (!type.startsWith(prefix)) {
+            throw new Unrestorable();
+        }
+        String name = type.substring(prefix.length());
+        Object result = switch (name) {
+            case "EmptyList" -> items.isEmpty() ? Collections.emptyList() : null;
+            case "EmptySet" -> items.isEmpty() ? Collections.emptySet() : null;
+            case "EmptyMap" -> items.isEmpty() ? Collections.emptyMap() : null;
+            case "SingletonList" -> items.size() == 1 ? Collections.singletonList(items.get(0)) : null;
+            case "SingletonSet" -> items.size() == 1 ? Collections.singleton(items.get(0)) : null;
+            case "SingletonMap" -> items.size() == 2 ? Collections.singletonMap(items.get(0), items.get(1)) : null;
+            case "UnmodifiableCollection" -> Collections.unmodifiableCollection(inner(new ArrayList<>(), items));
+            case "UnmodifiableList" -> Collections.unmodifiableList(inner(new java.util.LinkedList<>(), items));
+            case "UnmodifiableRandomAccessList" -> Collections.unmodifiableList(inner(new ArrayList<>(), items));
+            case "UnmodifiableSet" -> Collections.unmodifiableSet(inner(new LinkedHashSet<>(), items));
+            case "UnmodifiableSortedSet" -> Collections.unmodifiableSortedSet(inner(new TreeSet<>(), items));
+            case "UnmodifiableNavigableSet" -> Collections.unmodifiableNavigableSet(inner(new TreeSet<>(), items));
+            case "UnmodifiableSequencedCollection" ->
+                Collections.unmodifiableSequencedCollection(inner(new ArrayList<>(), items));
+            case "UnmodifiableSequencedSet" ->
+                Collections.unmodifiableSequencedSet(inner(new LinkedHashSet<>(), items));
+            case "UnmodifiableMap" -> Collections.unmodifiableMap(inner(new LinkedHashMap<>(), items));
+            case "UnmodifiableSortedMap" -> Collections.unmodifiableSortedMap(inner(new TreeMap<>(), items));
+            case "UnmodifiableNavigableMap" -> Collections.unmodifiableNavigableMap(inner(new TreeMap<>(), items));
+            case "UnmodifiableSequencedMap" ->
+                Collections.unmodifiableSequencedMap(inner(new LinkedHashMap<>(), items));
+            case "SynchronizedCollection" -> Collections.synchronizedCollection(inner(new ArrayList<>(), items));
+            case "SynchronizedList" -> Collections.synchronizedList(inner(new java.util.LinkedList<>(), items));
+            case "SynchronizedRandomAccessList" -> Collections.synchronizedList(inner(new ArrayList<>(), items));
+            case "SynchronizedSet" -> Collections.synchronizedSet(inner(new LinkedHashSet<>(), items));
+            case "SynchronizedSortedSet" -> Collections.synchronizedSortedSet(inner(new TreeSet<>(), items));
+            case "SynchronizedNavigableSet" -> Collections.synchronizedNavigableSet(inner(new TreeSet<>(), items));
+            case "SynchronizedMap" -> Collections.synchronizedMap(inner(new LinkedHashMap<>(), items));
+            case "SynchronizedSortedMap" -> Collections.synchronizedSortedMap(inner(new TreeMap<>(), items));
+            case "SynchronizedNavigableMap" -> Collections.synchronizedNavigableMap(inner(new TreeMap<>(), items));
+            default -> null; // checked collections, views, queues as stacks...
+        };
+        if (result == null) {
+            throw new Unrestorable();
+        }
+        return result;
+    }
+
+    /** Whether the hash code of an object of this run may change when the restore writes its fields. */
+    private boolean hashMayChange(Object o) {
+        if (o == null || !currentIds.containsKey(o)) {
+            return false; // a value, or created by the restore with its final contents
+        }
+        try {
+            if (o.getClass().getMethod("hashCode").getDeclaringClass() == Object.class) {
+                return false; // identity hash code
+            }
+            if (o instanceof Record) {
+                for (Field f : StateCapture.fields(o.getClass()).values()) {
+                    Object v = f.get(o);
+                    if (!StateCapture.isLeaf(v) && !(v instanceof Enum<?>)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return true;
+        }
+        return true;
+    }
+
+    private <C extends Collection<Object>> C inner(C collection, List<Object> items) {
+        collection.addAll(items);
+        created.add(collection);
+        return collection;
+    }
+
+    private <M extends Map<Object, Object>> M inner(M map, List<Object> items) {
+        created.add(pairs(items, map));
+        return map;
+    }
+
+    private static <M extends Map<Object, Object>> M pairs(List<Object> items, M map) {
+        for (int i = 0; i + 1 < items.size(); i += 2) {
+            map.put(items.get(i), items.get(i + 1));
+        }
+        return map;
     }
 
     /** A new empty container of the named class through its no-arg constructor, or null if it has none. */
@@ -865,11 +1363,15 @@ final class StateMerger {
     private Object deserialize(byte[] bytes) throws Exception {
         try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
             // The bytes come from a file: only JDK value classes (see StateCapture) may be created.
-            in.setObjectInputFilter(info -> info.serialClass() == null
-                    ? ObjectInputFilter.Status.UNDECIDED
-                    : StateCapture.isValueClass(info.serialClass())
-                            ? ObjectInputFilter.Status.ALLOWED
-                            : ObjectInputFilter.Status.REJECTED);
+            // No array larger than the bytes could hold either: a damaged length would allocate
+            // gigabytes.
+            in.setObjectInputFilter(info -> info.arrayLength() > Math.max(bytes.length, 1 << 16) || info.depth() > 20
+                    ? ObjectInputFilter.Status.REJECTED
+                    : info.serialClass() == null
+                            ? ObjectInputFilter.Status.UNDECIDED
+                            : StateCapture.isValueClass(info.serialClass())
+                                    ? ObjectInputFilter.Status.ALLOWED
+                                    : ObjectInputFilter.Status.REJECTED);
             return in.readObject();
         }
     }
