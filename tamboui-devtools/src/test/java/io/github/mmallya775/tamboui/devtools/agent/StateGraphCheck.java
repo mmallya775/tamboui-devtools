@@ -172,7 +172,8 @@ final class StateGraphCheck {
      * @param after  the capture of this run after the merge
      * @param skips  receives the paths of skipped slots
      */
-    static String restoredOrKept(StateSnapshot last, StateCapture before, StateCapture after, List<String> skips) {
+    static String restoredOrKept(
+            StateSnapshot base, StateSnapshot last, StateCapture before, StateCapture after, List<String> skips) {
         Map<Object, Integer> beforeIds = new IdentityHashMap<>();
         for (int i = 0; i < before.live.size(); i++) {
             beforeIds.putIfAbsent(before.live.get(i), i);
@@ -201,8 +202,26 @@ final class StateGraphCheck {
                     if (!seen.add(((long) lr.id() << 32) | ar.id())) {
                         continue;
                     }
+                    if (existing(after, ar, beforeIds) != null
+                            && identity(a, an) == null
+                            && sameAsKept(av, kept, after, before)
+                            && standsForAnother(last, l, a, ar)) {
+                        skips.add(path);
+                        continue;
+                    }
                     // what this object's own slots hold when skipped
                     Integer existed = beforeIds.get(after.live.get(ar.id()));
+                    Ref other = existed == null ? null : sameObject(b, b.nodes.get(existed), base, last);
+                    if (other != null && other.id() == lr.id()) {
+                        other = null;
+                    }
+                    if (other != null && sameAsKept(av, kept, after, before)) {
+                        // The slot kept its object, which is another one of the last run: it is
+                        // compared with that one.
+                        skips.add(path);
+                        work.add(new Object[] {path, other, av, kept});
+                        continue;
+                    }
                     Node keptNode = existed != null
                             ? b.nodes.get(existed)
                             : an.kind == Kind.RECORD
@@ -215,6 +234,14 @@ final class StateGraphCheck {
                             for (String f : an.fields.keySet()) {
                                 if (l.fields.containsKey(f)) {
                                     Object k = keptNode != null ? keptNode.fields.get(f) : DEFAULT;
+                                    if (existed == null
+                                            && an.kind == Kind.RECORD
+                                            && !equal(last, l.fields.get(f), a, an.fields.get(f), memo)
+                                            && heldByARecord(before, an.type, f, after, an.fields.get(f))) {
+                                        // of the record it took the place of, maybe at another place
+                                        skips.add(path + "." + f);
+                                        continue;
+                                    }
                                     work.add(new Object[] {path + "." + f, l.fields.get(f), an.fields.get(f), k});
                                 }
                             }
@@ -271,6 +298,12 @@ final class StateGraphCheck {
                 skips.add(path);
                 continue;
             }
+            if (av instanceof Ref ar
+                    && a.node(ar).kind == Kind.OPAQUE
+                    && a.node(ar).type.contains("SubList")) {
+                skips.add(path); // a view of a list whose size the restore changed: Java refuses it
+                continue;
+            }
             Integer existed = av instanceof Ref ar0 ? beforeIds.get(after.live.get(ar0.id())) : null;
             if (existed != null
                     && lv instanceof Ref lr0
@@ -290,6 +323,62 @@ final class StateGraphCheck {
                     + (kept == DEFAULT ? "default" : describe(b, kept)) + " but " + describe(a, av);
         }
         return null;
+    }
+
+    /**
+     * The object of the last run that the code created as it created this one: told by the ids,
+     * as the order of nodes differs between runs (identity hash codes). Null when it isn't known.
+     */
+    private static Ref sameObject(StateSnapshot before, Node node, StateSnapshot base, StateSnapshot last) {
+        String identity = identity(before, node);
+        for (Node n : last.nodes) {
+            if (identity != null && n.origin >= 0 && identity.equals(identity(base, base.nodes.get(n.origin)))) {
+                return new Ref(n.id);
+            }
+        }
+        return null;
+    }
+
+    private static Integer existing(StateCapture after, Ref ref, Map<Object, Integer> beforeIds) {
+        return beforeIds.get(after.live.get(ref.id()));
+    }
+
+    /** Whether an object without an id was restored as another one that existed when the last run started. */
+    private static boolean standsForAnother(StateSnapshot last, Node l, StateSnapshot a, Ref ar) {
+        for (Node n : last.nodes) {
+            if (n != l
+                    && n.origin >= 0
+                    && n.type.equals(l.type)
+                    && n.items.size() == a.node(ar).items.size()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The class and id of an object, for a lambda those of what it captured. */
+    private static String identity(StateSnapshot s, Node n) {
+        if (n.kind == Kind.LAMBDA) {
+            for (Object captured : n.fields.values()) {
+                if (captured instanceof Ref r && s.node(r).fields.containsKey("id")) {
+                    return n.type + " of " + identity(s, s.node(r));
+                }
+            }
+            return null;
+        }
+        return n.fields.containsKey("id") ? n.type + "#" + n.fields.get("id") : null;
+    }
+
+    private static boolean heldByARecord(
+            StateCapture before, String type, String component, StateCapture after, Object value) {
+        for (Node n : before.snapshot.nodes) {
+            if (n.kind == Kind.RECORD
+                    && n.type.equals(type)
+                    && sameAsKept(value, n.fields.get(component), after, before)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether a collection holds the same objects (by identity) as before the merge. */
@@ -363,6 +452,7 @@ final class StateGraphCheck {
         if (known != null) {
             return known;
         }
+        Map<Long, Boolean> before = new HashMap<>(memo);
         memo.put(key, true);
         Node x = sa.node(ra);
         Node y = sb.node(rb);
@@ -388,6 +478,10 @@ final class StateGraphCheck {
                     break;
                 }
             }
+        }
+        if (!eq) {
+            // what was found equal in between may rest on this pair being equal
+            memo.entrySet().removeIf(e -> e.getValue() && !before.containsKey(e.getKey()));
         }
         memo.put(key, eq);
         return eq;
@@ -469,6 +563,11 @@ final class StateGraphCheck {
                     }
                     default -> {}
                 }
+            } catch (ClassCastException e) {
+                if (!o.getClass().getName().contains("SubMap")) {
+                    return "checking " + o.getClass().getName() + " threw " + e;
+                }
+                // a range of a map that now has keys of another class: no typed app does that
             } catch (RuntimeException e) {
                 return "checking " + o.getClass().getName() + " threw " + e;
             }

@@ -93,7 +93,7 @@ class StateFuzzTest {
         }
         return strict
                 ? StateGraphCheck.isomorphic(last, after.snapshot)
-                : StateGraphCheck.restoredOrKept(last, now, after, skips);
+                : StateGraphCheck.restoredOrKept(base, last, now, after, skips);
     }
 
     private static void runCases(boolean strict) {

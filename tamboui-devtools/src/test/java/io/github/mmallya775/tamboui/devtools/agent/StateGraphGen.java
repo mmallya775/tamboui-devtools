@@ -432,7 +432,7 @@ final class StateGraphGen {
     private Set<Object> set() {
         Set s = switch (random.nextInt(4)) {
             case 0 -> new LinkedHashSet<>();
-            case 1 -> strict ? new HashSet<>() : ConcurrentHashMap.newKeySet();
+            case 1 -> ConcurrentHashMap.newKeySet();
             case 2 -> Collections.synchronizedSet(new HashSet<>());
             default -> new HashSet<>();
         };
@@ -579,7 +579,7 @@ final class StateGraphGen {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Object view() {
-        return switch (random.nextInt(5)) {
+        return switch (random.nextInt(7)) {
             case 0 -> {
                 List l = new ArrayList<>(List.of("a", "b", "c"));
                 pool.add(l);
@@ -599,6 +599,16 @@ final class StateGraphGen {
                 List l = new ArrayList<>(List.of(1, 2));
                 pool.add(l);
                 yield Collections.unmodifiableList(l);
+            }
+            case 4 -> {
+                Map m = new ConcurrentHashMap<>(Map.of("a", 1));
+                pool.add(m);
+                yield m.keySet();
+            }
+            case 5 -> {
+                List l = new ArrayList<>(List.of("a"));
+                pool.add(l);
+                yield Collections.checkedList(l, Object.class);
             }
             default -> {
                 TreeMap m = new TreeMap<>(Map.of("a", 1, "b", 2));
