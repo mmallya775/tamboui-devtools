@@ -227,9 +227,10 @@ edits win over old runtime values. All writes are planned first and applied at t
   place as that base node; the others are matched by path. Hashed collections are compared and
   matched by content, never by iteration order (identity hash codes and `Set.of`'s salt differ
   between runs).
-- A container (collection, array, record, optional) is only created when all its items can be:
-  never half filled. JDK wrappers come back as the same kind (synchronized, unmodifiable, sorted). A run whose
-  state couldn't be captured keeps its position with a placeholder.
+- A container (collection, array, record, optional) is only created when all its items can be: never
+  half filled (`StateMerger.recreatable` must agree with what `rebuild` creates). JDK wrappers come
+  back as the same kind (synchronized, unmodifiable, sorted). A run whose state couldn't be captured
+  keeps its position with a placeholder.
 - Objects that wouldn't come back the same are never recreated, only updated when the new run
   has them: views of JDK collections (they show their restored backing collection), sorted
   collections with their own comparator, instances of anonymous and local classes (javac numbers

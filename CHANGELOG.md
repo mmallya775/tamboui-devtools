@@ -109,6 +109,11 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   and singleton collections came back unmodifiable; a collection that couldn't be fully restored
   could be left half filled. Objects are now matched one to one across runs. The saved-state file
   format is now version `TDS3`.
+- State restore, in rarer cases: a changed object that is part of a cycle (a child and its parent)
+  could count as unchanged and lose the change; an `AtomicReference` in a cycle came back twice; a
+  list holding something that can't be recreated could come back empty; a record the app had
+  replaced got `null` for a component that can't be restored, instead of the new run's value; an
+  equal copy put in place of an object that moved became the same object.
 - A toolkit app restarted shortly after it started showed an error screen (a
   `NullPointerException` on `runner()`): the restore wrote the last run's runner, cleared when that
   run ended, over the new run's.

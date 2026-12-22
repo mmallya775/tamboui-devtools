@@ -268,7 +268,8 @@ the clock) differ each run and are not overwritten.
 - State after a crash: it is only saved when the agent restarts the app.
 - Objects that can't be recreated faithfully are left as the new code creates them *(unreleased)*:
   views of collections (`keySet()`, `values()`, `subList()`, `Collections.unmodifiable…` wrappers
-  of another collection) show their restored collection instead of being refilled; a `TreeMap`,
+  of another collection) show their restored collection instead of being refilled (a `subList()`
+  stops working when its list comes back with another size, as Java's rules for it say); a `TreeMap`,
   `TreeSet` or `PriorityQueue` with its own comparator, and instances of anonymous or local
   classes (javac numbers them, so after an edit the name may stand for another class), are only
   updated if the new run already has them.
