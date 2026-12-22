@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -315,6 +316,7 @@ final class StateCapture {
                 }
                 case LIST, SET -> {
                     markComparator(n, o);
+                    markKeySetView(n, o);
                     for (Object item : ((Collection<?>) o).toArray()) {
                         n.items.add(value(item));
                     }
@@ -344,6 +346,24 @@ final class StateCapture {
 
     /** Field name marking a sorted collection with its own comparator, which can't be recreated. */
     static final String COMPARATOR = "comparator";
+
+    /** Field name marking the {@code keySet()} of a concurrent map, see {@link #markKeySetView}. */
+    static final String VIEW = "view";
+
+    static final String CONCURRENT_SET = "java.util.concurrent.ConcurrentHashMap$KeySetView";
+
+    /**
+     * {@code ConcurrentHashMap.newKeySet()}, a set of its own, has the same class as the
+     * {@code keySet()} of a map, which only shows that map: they are told apart by what they map
+     * their elements to (true for all, in a set of its own).
+     */
+    private static void markKeySetView(Node n, Object set) {
+        if (set instanceof ConcurrentHashMap.KeySetView<?, ?> keys
+                && !(Boolean.TRUE.equals(keys.getMappedValue())
+                        && keys.getMap().values().stream().allMatch(Boolean.TRUE::equals))) {
+            n.fields.put(VIEW, Boolean.TRUE);
+        }
+    }
 
     private static void markComparator(Node n, Object collection) {
         Object comparator = switch (collection) {

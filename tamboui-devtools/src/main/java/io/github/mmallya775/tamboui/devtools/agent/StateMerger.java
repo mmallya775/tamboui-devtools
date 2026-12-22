@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -702,6 +703,9 @@ final class StateMerger {
         if (!type.startsWith("java.") || type.indexOf('$') < 0) {
             return false;
         }
+        if (type.equals(StateCapture.CONCURRENT_SET)) {
+            return n.fields.containsKey(StateCapture.VIEW);
+        }
         if (isUnmodifiableWrapper(type)) {
             // Only when it showed the same elements as a modifiable collection when the last run
             // ended (that one is restored itself); an unmodifiable list that is the only owner of
@@ -1082,6 +1086,9 @@ final class StateMerger {
 
     /** Whether a collection of this class can be created: what {@link #newInstance} and {@link #rebuild} can. */
     private boolean recreatable(Node n) throws ClassNotFoundException {
+        if (n.type.equals(StateCapture.CONCURRENT_SET)) {
+            return !n.fields.containsKey(StateCapture.VIEW);
+        }
         if (HASHED_ONCE.contains(n.type)) {
             for (int i = 0; i < n.items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
                 if (n.items.get(i) instanceof Ref r && hashMayChange(objectFor.get(r.id()))) {
@@ -1424,6 +1431,9 @@ final class StateMerger {
         Class<?> type = load(typeName);
         if (!expected.isAssignableFrom(type)) {
             return null;
+        }
+        if (typeName.equals(StateCapture.CONCURRENT_SET)) {
+            return (T) ConcurrentHashMap.newKeySet();
         }
         try {
             Constructor<?> ctor = containerConstructor(type);

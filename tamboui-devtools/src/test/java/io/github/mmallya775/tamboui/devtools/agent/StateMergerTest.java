@@ -1129,6 +1129,86 @@ class StateMergerTest {
         assertTrue(allocated < 64L * 1024 * 1024, "allocated " + allocated);
     }
 
+    static class ConcurrentSets {
+        Set<Object> own = ConcurrentHashMap.newKeySet();
+        Object created;
+        Map<String, Integer> map = new ConcurrentHashMap<>(Map.of("a", 1));
+        Set<String> view = map.keySet();
+        Object createdView;
+        Map<String, Boolean> flags = new ConcurrentHashMap<>(Map.of("off", false));
+        Set<String> flagView = ((ConcurrentHashMap<String, Boolean>) flags).keySet(true);
+    }
+
+    @Test
+    void aConcurrentSetIsRestoredAndAConcurrentMapsKeySetStaysAView() {
+        ConcurrentSets old = new ConcurrentSets();
+        StateSnapshot base = snap(old);
+        old.own.add("x");
+        Set<Object> created = ConcurrentHashMap.newKeySet();
+        created.add("y");
+        old.created = created;
+        old.map.put("b", 2);
+        old.createdView = new ConcurrentHashMap<>(Map.of("z", 1)).keySet();
+        old.flags.put("on", true);
+        StateSnapshot last = snap(old);
+
+        ConcurrentSets fresh = new ConcurrentSets();
+        Set<Object> own = fresh.own;
+        restore(base, last, fresh);
+        assertSame(own, fresh.own, "refilled in place");
+        assertEquals(Set.of("x"), fresh.own);
+        assertEquals(Set.of("y"), fresh.created);
+        assertSame(old.created.getClass(), fresh.created.getClass());
+        assertEquals(Map.of("a", 1, "b", 2), fresh.map);
+        assertEquals(Set.of("a", "b"), fresh.view);
+        fresh.map.put("c", 3);
+        assertTrue(fresh.view.contains("c"), "still shows its map");
+        assertNull(fresh.createdView, "a view without its map can't be recreated");
+        assertEquals(Map.of("off", false, "on", true), fresh.flags, "not written through the view");
+    }
+
+    static final class Name {
+        String name;
+
+        Name(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Name n && n.name.equals(name);
+        }
+
+        @Override
+        public int hashCode() {
+            return name.hashCode();
+        }
+    }
+
+    static class NamedSet {
+        Name name = new Name("a");
+        Set<Name> names = ConcurrentHashMap.newKeySet();
+
+        NamedSet() {
+            names.add(name);
+        }
+    }
+
+    @Test
+    void aConcurrentSetFindsAnElementWhoseHashTheRestoreChanged() {
+        NamedSet old = new NamedSet();
+        StateCapture start = start(old);
+        old.names.clear();
+        old.name.name = "b";
+        old.names.add(old.name);
+        StateSnapshot last = snapLast(start, old);
+
+        NamedSet fresh = new NamedSet();
+        restore(roundTrip(start.snapshot), last, fresh);
+        assertEquals("b", fresh.name.name);
+        assertTrue(fresh.names.contains(fresh.name));
+    }
+
     static class Slots {
         Object a;
         Object b;
