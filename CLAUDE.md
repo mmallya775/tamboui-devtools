@@ -95,6 +95,7 @@ tamboui-devtools/                     runtime jar: agent + supervisor + DevState
       AgentLogger.java                logging seam (dev.log)
       PokeServer.java                 loopback socket: "rescan now" from the supervisor
       HotSwapper.java                 Instrumentation.redefineClasses
+      ClassFiles.java                 tells a half-written class file from a whole one
       StructuralSwap.java             records loaded class bytes; prepares enhanced swaps (below)
       SwapPlanner.java                class-file diff/rewrite: companion class, lambda pairing
       HotSwapLinker.java              invokedynamic bootstraps for moved methods (public)
@@ -175,7 +176,9 @@ docs/guide.md                         user guide
 3. The supervisor writes `compile.status` (`OK` or `ERROR` + summary) for the badge.
 4. The supervisor pokes the agent (`AgentPoke` → `PokeServer`, loopback socket, port in
    `agent.port`). The agent rescans at once and calls `HotSwapper`. Its own file watcher
-   (250 ms quiet period) only matters for classes written by others, such as IDE builds.
+   (250 ms quiet period) only matters for classes written by others, such as IDE builds. Those
+   write in place, so the agent waits up to 2 s for a half-written class file, then leaves it out
+   until the rest arrives: never restart onto one.
    - **Swapped:** leave TamboUI's error screen, show the badge, dispatch a `ResizeEvent` to every
      `TuiRunner`. A resize is the one event that always repaints.
    - **Refused, or a resource changed:** write `restart.requested`, call `TuiRunner.quit()`,

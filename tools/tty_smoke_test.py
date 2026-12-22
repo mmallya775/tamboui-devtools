@@ -129,8 +129,13 @@ def test_killed(check):
         check("killed: a change starts the app again", True)
         os.kill(int(app.pids()[-1]), signal.SIGKILL)
         app.wait_re(r"app exited with code 137", what="the session to notice again")
+        # Leaving the alternate screen also moves the cursor back to where the app started: done
+        # again after the message, the shell's prompt would land on top of it.
+        killed = app.session.raw.rfind(b"\x1b[?1049h")
+        check("killed: alternate screen left once", app.session.raw.count(b"\x1b[?1049l", killed) == 1)
         app.session.send("\x03")
         check("killed: Ctrl+C ends the session", app.session.finish(15) is not None, app.text())
+        check("killed: not left again by Ctrl+C", app.session.raw.count(b"\x1b[?1049l", killed) == 1)
         check("killed: no process left behind", not app.session.leftovers())
     finally:
         app.close()

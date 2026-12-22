@@ -72,10 +72,17 @@ final class SwapFuzz {
 
     private final Path dir;
     private final boolean debugInfo;
+    private final long pauseMillis;
 
     SwapFuzz(Path dir, boolean debugInfo) {
+        this(dir, debugInfo, 0);
+    }
+
+    /** @param pauseMillis how long to wait after each class file put into the app's classes directory */
+    SwapFuzz(Path dir, boolean debugInfo, long pauseMillis) {
         this.dir = dir;
         this.debugInfo = debugInfo;
+        this.pauseMillis = pauseMillis;
     }
 
     /** Generates and runs case {@code seed}: a first version and {@code steps} edits. */
@@ -258,7 +265,7 @@ final class SwapFuzz {
      *
      * @return whether any class file changed
      */
-    private boolean publish(Path stage, Path classes) throws IOException {
+    private boolean publish(Path stage, Path classes) throws IOException, InterruptedException {
         boolean changed = false;
         List<Path> compiled;
         try (Stream<Path> s = Files.walk(stage)) {
@@ -275,6 +282,7 @@ final class SwapFuzz {
             Files.createDirectories(target.getParent());
             Files.move(file, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             changed = true;
+            Thread.sleep(pauseMillis);
         }
         List<Path> existing;
         try (Stream<Path> s = Files.walk(classes)) {
@@ -445,21 +453,31 @@ final class SwapFuzz {
             return held;
         }
 
-        /** @return the agent's log lines about this change, or null if there were none */
+        /**
+         * What the agent did about the published classes. It may take several steps: its own watcher can
+         * look while only some of the classes are in place, swap those (or find nothing to swap), and
+         * see the rest later. Once the agent has answered a poke, it has handled everything.
+         *
+         * @return the agent's log line about a restart if there is one, else the last one about this
+         *     change, or null if there were none
+         */
         String pokeAndAwaitOutcome() throws Exception {
-            AgentPoke.poke(session);
             long deadline = System.currentTimeMillis() + TIMEOUT_MILLIS;
             while (System.currentTimeMillis() < deadline) {
+                boolean handled = AgentPoke.poke(session);
                 String fresh = newLog();
+                String last = null;
                 for (String line : fresh.lines().toList()) {
-                    if (line.contains("restarting: ")
-                            || line.contains("hot-swapped ")
-                            || line.contains("nothing to swap")) {
-                        logOffset += fresh.substring(0, fresh.indexOf(line) + line.length())
-                                .getBytes(StandardCharsets.UTF_8)
-                                .length;
+                    if (line.contains("restarting: ")) {
                         return line;
                     }
+                    if (line.contains("hot-swapped ") || (last == null && line.contains("nothing to swap"))) {
+                        last = line;
+                    }
+                }
+                if (handled && last != null) {
+                    logOffset += fresh.getBytes(StandardCharsets.UTF_8).length;
+                    return last;
                 }
                 Thread.sleep(20);
             }
