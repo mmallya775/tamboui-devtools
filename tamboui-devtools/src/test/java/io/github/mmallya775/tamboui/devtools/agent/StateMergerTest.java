@@ -2,6 +2,7 @@ package io.github.mmallya775.tamboui.devtools.agent;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -1278,6 +1279,40 @@ class StateMergerTest {
             assertEquals(5, ((Slots) fresh.b).b, type);
             assertNull(((Slots) fresh.b).a, type);
         }
+    }
+
+    static class TreeNode {
+        TreeNode parent;
+        List<TreeNode> children = new ArrayList<>();
+        String label = "";
+    }
+
+    static class Tree {
+        TreeNode child = new TreeNode();
+        TreeNode root = new TreeNode();
+
+        Tree() {
+            child.parent = root;
+            root.children.add(child);
+        }
+    }
+
+    @Test
+    void equalityAssumedInsideACycleIsForgottenWhenTheCycleDiffers() {
+        Tree old = new Tree();
+        old.root.label = "changed";
+        StateSnapshot last = snap(old);
+        StateCapture fresh = start(new Tree());
+        // Root and child refer to each other: comparing one compares the other, under the
+        // assumption that the first is equal, which its label then refutes.
+        var memo = new StateMerger.Comparisons();
+        Object freshTree = fresh.snapshot.roots.get(0);
+        Object freshRoot = fresh.snapshot.node(freshTree).fields.get("root");
+        Object freshChild = fresh.snapshot.node(freshTree).fields.get("child");
+        Object lastRoot = last.node(last.roots.get(0)).fields.get("root");
+        Object lastChild = last.node(last.roots.get(0)).fields.get("child");
+        assertFalse(StateMerger.equal(fresh.snapshot, freshRoot, last, lastRoot, memo));
+        assertFalse(StateMerger.equal(fresh.snapshot, freshChild, last, lastChild, memo));
     }
 
     static class CoupleList {

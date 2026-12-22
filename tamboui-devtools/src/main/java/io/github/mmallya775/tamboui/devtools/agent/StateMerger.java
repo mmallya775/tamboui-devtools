@@ -83,8 +83,8 @@ final class StateMerger {
     private final Set<Long> pairsInProgress = new HashSet<>();
     private final Set<Integer> merged = new HashSet<>();
     private final Set<Integer> recordsInProgress = new HashSet<>();
-    private final Map<Long, Boolean> equalToLast = new HashMap<>();
-    private final Map<Long, Boolean> equalToBase = new HashMap<>();
+    private final Comparisons equalToLast = new Comparisons();
+    private final Comparisons equalToBase = new Comparisons();
     /** Writes into fields, arrays and atomics, applied first. */
     private final List<Runnable> actions = new ArrayList<>();
 
@@ -335,7 +335,7 @@ final class StateMerger {
             StateSnapshot other,
             Object cv,
             Object ov,
-            Map<Long, Boolean> memo,
+            Comparisons memo,
             java.util.function.BiPredicate<Node, Node> accept) {
         ArrayDeque<Object[]> work = new ArrayDeque<>();
         work.add(new Object[] {cv, ov});
@@ -404,7 +404,7 @@ final class StateMerger {
      * Positions of equal items (map: keys) holding objects in two collections whose order isn't
      * kept, each matched at most once.
      */
-    private List<int[]> matchByContent(Node c, StateSnapshot other, Node o, int step, Map<Long, Boolean> memo) {
+    private List<int[]> matchByContent(Node c, StateSnapshot other, Node o, int step, Comparisons memo) {
         List<int[]> matches = new ArrayList<>();
         List<Integer> candidates = new ArrayList<>();
         for (int j = 0; j < o.items.size(); j += step) {
@@ -862,20 +862,117 @@ final class StateMerger {
 
     // ---- equality across snapshots -------------------------------------------------------------
 
-    private static boolean equal(StateSnapshot sa, Object a, StateSnapshot sb, Object b, Map<Long, Boolean> memo) {
+    /**
+     * Results of comparing pairs of nodes. A pair met again while it is being compared (a cycle) is
+     * assumed to be equal; what was found equal under such an assumption is forgotten when the
+     * assumption turns out wrong, or a changed object would count as unchanged.
+     */
+    static final class Comparisons {
+        private static final int NONE = Integer.MAX_VALUE;
+
+        /** An equal pair resting on assumptions about pairs begun as the {@code low}th to {@code high}th. */
+        private record Tentative(long key, int low, int high) {}
+
+        private final Map<Long, Boolean> known = new HashMap<>();
+        /** Pairs being compared, with their depth. */
+        private final Map<Long, Integer> open = new HashMap<>();
+
+        private final Map<Long, Tentative> tentative = new HashMap<>();
+        private final ArrayList<Tentative> trail = new ArrayList<>();
+
+        /** The assumptions used so far by the pair being compared. */
+        private int low = NONE;
+
+        private int high = -1;
+
+        /** The result for a pair, assumed or known, or null when it has to be compared. */
+        Boolean lookup(long key) {
+            Boolean result = known.get(key);
+            if (result != null) {
+                return result;
+            }
+            Integer depth = open.get(key);
+            if (depth != null) {
+                uses(depth, depth);
+                return true;
+            }
+            Tentative t = tentative.get(key);
+            if (t != null) {
+                uses(t.low, t.high);
+                return true;
+            }
+            return null;
+        }
+
+        private void uses(int from, int to) {
+            low = Math.min(low, from);
+            high = Math.max(high, to);
+        }
+
+        boolean compare(long key, java.util.function.BooleanSupplier comparison) {
+            int depth = open.size();
+            int mark = trail.size();
+            int outerLow = low;
+            int outerHigh = high;
+            low = NONE;
+            high = -1;
+            open.put(key, depth);
+            boolean equal = comparison.getAsBoolean();
+            open.remove(key);
+            if (!equal) {
+                known.put(key, false);
+                forget(mark, depth);
+            } else if (low >= depth) {
+                // Rests on nothing still open: this pair, and all that assumed it, are equal.
+                known.put(key, true);
+                List<Tentative> settled = trail.subList(mark, trail.size());
+                for (Tentative t : settled) {
+                    tentative.remove(t.key);
+                    known.put(t.key, true);
+                }
+                settled.clear();
+            } else {
+                Tentative t = new Tentative(key, low, Math.min(high, depth - 1));
+                tentative.put(key, t);
+                trail.add(t);
+                outerLow = Math.min(outerLow, t.low);
+                outerHigh = Math.max(outerHigh, t.high);
+            }
+            low = outerLow;
+            high = outerHigh;
+            return equal;
+        }
+
+        /** Forgets the pairs found equal since {@code mark} that may rest on the one begun at {@code depth}. */
+        private void forget(int mark, int depth) {
+            int kept = mark;
+            for (int i = mark; i < trail.size(); i++) {
+                Tentative t = trail.get(i);
+                if (t.high >= depth) {
+                    tentative.remove(t.key);
+                } else {
+                    trail.set(kept++, t);
+                }
+            }
+            trail.subList(kept, trail.size()).clear();
+        }
+    }
+
+    static boolean equal(StateSnapshot sa, Object a, StateSnapshot sb, Object b, Comparisons memo) {
         if (!(a instanceof Ref ra) || !(b instanceof Ref rb)) {
             return Objects.equals(a, b);
         }
         // Multiplying by an odd constant is a bijection that spreads the bits: the pair itself would
         // hash to ra ^ rb, the same value for every pair of equal ids, and degrade the memo.
         long key = (((long) ra.id() << 32) | (rb.id() & 0xffffffffL)) * 0x9E3779B97F4A7C15L;
-        Boolean known = memo.get(key);
+        Boolean known = memo.lookup(key);
         if (known != null) {
             return known;
         }
-        memo.put(key, true); // assumed while comparing, so cycles terminate
-        Node x = sa.node(ra);
-        Node y = sb.node(rb);
+        return memo.compare(key, () -> equalNodes(sa, sa.node(ra), sb, sb.node(rb), memo));
+    }
+
+    private static boolean equalNodes(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Comparisons memo) {
         boolean eq = x.kind == y.kind
                 && x.type.equals(y.type)
                 && Arrays.equals(x.bytes, y.bytes)
@@ -892,11 +989,10 @@ final class StateMerger {
                 }
             }
         }
-        memo.put(key, eq);
         return eq;
     }
 
-    private static boolean equalItems(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Map<Long, Boolean> memo) {
+    private static boolean equalItems(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Comparisons memo) {
         if (x.items instanceof PrimitiveItems p && y.items instanceof PrimitiveItems q) {
             return p.sameValues(q);
         }
@@ -938,7 +1034,7 @@ final class StateMerger {
      * The items (map: entries) of two unordered collections, matched regardless of order. Structural
      * equality is an equivalence, so matching each item with the first equal one left is exact.
      */
-    private static boolean equalUnordered(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Map<Long, Boolean> memo) {
+    private static boolean equalUnordered(StateSnapshot sa, Node x, StateSnapshot sb, Node y, Comparisons memo) {
         int step = x.kind == Kind.MAP ? 2 : 1;
         int n = x.items.size() / step;
         if ((long) n * n > MAX_UNORDERED_PAIRS) {
