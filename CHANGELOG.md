@@ -61,7 +61,8 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
 - Leftovers of a long session: renaming a source directory, or moving one out of the project, kept
   it watched until the session ended, and saves in a new directory with the old name took up to
   2 s to show. Deleted and renamed packages left empty directories in `target/classes`, and
-  deleted annotated classes left the sources and classes generated from them.
+  deleted annotated classes left the sources and classes generated from them. With the standby JVM
+  off, each restart left a small file in the session directory.
 - A project reached through a symbolic link (on macOS, anything under `/var` or `/tmp`, which
   link to `/private/...`) got no enhanced hot swap: adding a lambda or a helper restarted the app.
   Classes of library modules could also be copied into the app module, and a body-only edit

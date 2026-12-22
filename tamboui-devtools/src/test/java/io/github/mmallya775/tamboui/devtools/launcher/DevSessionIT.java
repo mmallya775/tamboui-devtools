@@ -126,6 +126,40 @@ class DevSessionIT {
     }
 
     @Test
+    void withoutAStandbyJvmRestartsLeaveNoFilesPerProcess() throws Exception {
+        Path src = project.resolve("src/main/java");
+        Path classes = project.resolve("target/classes");
+        Javac.compile(src, classes, "app.Greeter", greeter("return \"v1\";"));
+        Javac.compile(src, classes, "app.Main", MAIN);
+        DevConfig config = DevConfig.builder()
+                .mainClass("app.Main")
+                .classesDir(classes)
+                .runtimeClasspath(List.of(classes, Path.of("target/classes")))
+                .sourceDirs(List.of(src))
+                .workingDir(project)
+                .standby(false)
+                .build();
+        session = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new DevSession(config, new PrintStream(new ByteArrayOutputStream(), true)).run();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        String pid = await("v1")[0];
+        Files.writeString(
+                src.resolve("app/Greeter.java"),
+                "package app;\npublic class Greeter {\n static String extra = \"v2\";\n"
+                        + " public static String message() { return extra; }\n}\n");
+        assertNotEquals(pid, await("v2")[0], "structural change must restart the JVM");
+
+        // The agent records the JVM's settings for standby JVMs, in a file named after the process.
+        assertFalse(
+                Files.exists(config.sessionDir().resolve(SessionLayout.classInitSettings(Long.parseLong(pid)))),
+                "settings of the ended run left behind");
+    }
+
+    @Test
     void stoppingTheSessionDuringARestartStartsNoOtherApp() throws Exception {
         Path src = project.resolve("src/main/java");
         Path classes = project.resolve("target/classes");

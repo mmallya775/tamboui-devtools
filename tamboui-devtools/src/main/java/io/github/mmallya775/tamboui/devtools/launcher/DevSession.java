@@ -251,12 +251,13 @@ public final class DevSession {
      * is far enough along to be followed itself.
      */
     private void keepClassInitLog(long pid) {
-        if (standby == null) {
-            return;
-        }
         try {
-            Path runLog = config.sessionDir.resolve(SessionLayout.classInitLog(pid));
             Path settings = config.sessionDir.resolve(SessionLayout.classInitSettings(pid));
+            if (standby == null) {
+                Files.deleteIfExists(settings); // the agent writes it without knowing that nobody needs it
+                return;
+            }
+            Path runLog = config.sessionDir.resolve(SessionLayout.classInitLog(pid));
             Path keptSettings = config.sessionDir.resolve(SessionLayout.CLASS_INIT_SETTINGS);
             if (Files.exists(runLog) && Files.size(runLog) > 0) {
                 Files.move(
