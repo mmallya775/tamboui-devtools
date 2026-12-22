@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.WatchKey;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -91,6 +93,56 @@ class DirectoryWatcherTest {
             assertNotNull(batch, "no change reported");
             // inotify reports it within the debounce; only the 2 s fallback scan would be slower
             assertTrue(millis < 1_000, "took " + millis + " ms: the new directory is not watched");
+        }
+    }
+
+    @Test
+    void directoryCreatedInPlaceOfARenamedOneIsWatched() throws Exception {
+        Files.createDirectories(dir.resolve("pkg"));
+        LinkedBlockingQueue<List<FileChange>> batches = new LinkedBlockingQueue<>();
+        try (DirectoryWatcher watcher =
+                new DirectoryWatcher("test-watch", List.of(dir), Duration.ofMillis(50), batches::add).start()) {
+            Files.move(dir.resolve("pkg"), dir.resolve("renamed"));
+            Thread.sleep(300);
+            Files.createDirectories(dir.resolve("pkg"));
+            Thread.sleep(300);
+
+            for (String name : List.of("pkg/A.java", "renamed/B.java")) {
+                batches.clear();
+                long start = System.nanoTime();
+                Files.writeString(dir.resolve(name), "x");
+                List<FileChange> batch = batches.poll(5, TimeUnit.SECONDS);
+                long millis = (System.nanoTime() - start) / 1_000_000;
+                assertNotNull(batch, "no change reported for " + name);
+                assertTrue(millis < 1_000, "took " + millis + " ms: " + name + " is not watched");
+            }
+        }
+    }
+
+    @Test
+    void renamedAndMovedAwayDirectoriesAreForgotten(@TempDir Path elsewhere) throws Exception {
+        // The OS keeps watching a directory after a rename or move, so its key stays valid.
+        Files.createDirectories(dir.resolve("p0"));
+        try (DirectoryWatcher watcher =
+                new DirectoryWatcher("test-watch", List.of(dir), Duration.ofMillis(50), changes -> {})) {
+            List<WatchKey> movedAway = new ArrayList<>();
+            for (int i = 1; i <= 20; i++) {
+                Files.move(dir.resolve("p" + (i - 1)), dir.resolve("p" + i));
+                Path moved = Files.createDirectories(dir.resolve("moved" + i));
+                watcher.registerAll();
+                movedAway.add(watcher.registered.get(moved).key());
+                Files.move(moved, elsewhere.resolve("moved" + i));
+                watcher.registerAll();
+            }
+            // moved away and replaced by another directory between two scans
+            movedAway.add(watcher.registered.get(dir.resolve("p20")).key());
+            Files.move(dir.resolve("p20"), elsewhere.resolve("p20"));
+            Files.createDirectories(dir.resolve("p20"));
+            watcher.registerAll();
+
+            assertEquals(Set.of(dir, dir.resolve("p20")), watcher.registered.keySet());
+            assertTrue(movedAway.stream().noneMatch(WatchKey::isValid), "directories outside the roots still watched");
+            assertTrue(watcher.registered.get(dir.resolve("p20")).key().isValid(), "p20 not watched");
         }
     }
 
