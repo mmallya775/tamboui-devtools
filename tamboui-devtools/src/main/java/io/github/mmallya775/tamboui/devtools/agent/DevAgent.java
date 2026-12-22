@@ -32,8 +32,14 @@ public final class DevAgent {
     /** Less than the supervisor waits for the answer to a poke (5 s). */
     private static final long HALF_WRITTEN_WAIT_NANOS = 2_000_000_000L;
 
-    /** How long the app may take to shut down once the supervisor is gone (it waits as long itself). */
+    /** How long the app's shutdown hooks may take (the supervisor waits as long when it stops the app). */
     private static final long EXIT_MAX_MILLIS = 3_000;
+
+    /**
+     * Exit code of an app that had to be ended: the one of a killed process (128 + SIGKILL), so that
+     * the supervisor puts back the terminal, which the app may not have done.
+     */
+    private static final int KILLED = 137;
 
     private static AgentConfig config;
     private static AgentLogger log = message -> {};
@@ -115,6 +121,9 @@ public final class DevAgent {
         Runtime.getRuntime()
                 .addShutdownHook(new Thread(
                         () -> {
+                            if (RESTARTING.get()) {
+                                haltIfShutdownHangs();
+                            }
                             watcher.close();
                             if (pokeServer != null) {
                                 try {
@@ -160,7 +169,16 @@ public final class DevAgent {
 
     private static void supervisorExited() {
         log.info("supervisor exited, stopping the app");
-        // The supervisor would have killed an app that hangs in a shutdown hook.
+        haltIfShutdownHangs();
+        System.exit(1);
+    }
+
+    /**
+     * Ends the app if it is still shutting down after {@link #EXIT_MAX_MILLIS}. For the cases where
+     * the supervisor doesn't kill an app that hangs in a shutdown hook: it is gone itself, or it
+     * waits for the app to exit so that it can start it again.
+     */
+    private static void haltIfShutdownHangs() {
         Thread halt = new Thread(
                 () -> {
                     try {
@@ -169,12 +187,11 @@ public final class DevAgent {
                         // end now
                     }
                     log.info("the app hangs in shutdown, ending it");
-                    Runtime.getRuntime().halt(1);
+                    Runtime.getRuntime().halt(KILLED);
                 },
                 "tamboui-dev-halt");
         halt.setDaemon(true);
         halt.start();
-        System.exit(1);
     }
 
     static void runnerStarted(Object runner) {

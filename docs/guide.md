@@ -518,6 +518,7 @@ its classes directory on `--classpath`) *(unreleased)*.
 | Changed `pom.xml` or dependencies | Stop the session and start it again. |
 | Reloads feel slow | Typical times are ~0.1 s from save to screen for a hot swap and ~0.5 s for a restart. Check `dev.log`: "compiled … in N ms" shows the compile time. |
 | Want structural changes swapped too | Run the app on the JetBrains Runtime, see [full structural hot swap](#full-structural-hot-swap-with-the-jetbrains-runtime). |
+| A restart takes 3 seconds or more | `dev.log` says "the app hangs in shutdown, ending it": a shutdown hook of your app (or of a library) doesn't finish. DevTools ends the app after 3 seconds and starts it again *(unreleased; 0.1.0 waits forever)*. |
 | A restart you didn't expect | `dev.log` says why on the `restarting:` line, for example "added field count". |
 
 ## How it works

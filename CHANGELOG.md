@@ -140,6 +140,8 @@ On the `develop` branch as `0.2.0-SNAPSHOT`; see the [guide](docs/guide.md#insta
   could not end the session. Stopping Maven could leave the alternate screen on.
 - The app no longer lives on when Maven is killed while the app is booting or hangs in a shutdown
   hook, and stopping Maven during a restart no longer starts the app once more.
+- An app that hangs in a shutdown hook no longer blocks a restart: it is ended after 3 seconds and
+  started again.
 - A fix saved while the error screen was being drawn could end the app with a
   `NullPointerException`.
 - An exception the app creates once and throws from every frame got a longer stack trace with each

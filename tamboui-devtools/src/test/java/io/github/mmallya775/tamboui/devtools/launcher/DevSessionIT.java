@@ -160,6 +160,47 @@ class DevSessionIT {
     }
 
     @Test
+    void anAppThatHangsInShutdownIsRestartedAllTheSame() throws Exception {
+        Path src = project.resolve("src/main/java");
+        Path classes = project.resolve("target/classes");
+        Javac.compile(src, classes, "app.Greeter", greeter("return \"v1\";"));
+        Javac.compile(src, classes, "app.Main", MAIN.replace("Path out =", """
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                while (!Files.exists(Path.of("stop"))) {
+                    try { Thread.sleep(50); } catch (InterruptedException e) { }
+                }
+            }));
+            Path out =\
+            """));
+        DevConfig config = DevConfig.builder()
+                .mainClass("app.Main")
+                .classesDir(classes)
+                .runtimeClasspath(List.of(classes, Path.of("target/classes")))
+                .sourceDirs(List.of(src))
+                .workingDir(project)
+                .build();
+        session = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new DevSession(config, new PrintStream(new ByteArrayOutputStream(), true)).run();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        String[] v1 = await("v1");
+
+        Files.writeString(
+                src.resolve("app/Greeter.java"),
+                "package app;\npublic class Greeter {\n static String extra = \"v2\";\n"
+                        + " public static String message() { return extra; }\n}\n");
+
+        String[] v2 = await("v2");
+        assertNotEquals(v1[0], v2[0], "structural change must restart the JVM");
+        assertTrue(Integer.parseInt(v2[1]) > Integer.parseInt(v1[1]), "DevState was not restored: " + v2[1]);
+        String log = Files.readString(config.sessionDir().resolve(SessionLayout.LOG_FILE));
+        assertTrue(log.contains("the app hangs in shutdown, ending it"), log);
+    }
+
+    @Test
     void stoppingTheSessionDuringARestartStartsNoOtherApp() throws Exception {
         Path src = project.resolve("src/main/java");
         Path classes = project.resolve("target/classes");

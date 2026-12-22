@@ -183,7 +183,9 @@ docs/guide.md                         user guide
      `TuiRunner`. A resize is the one event that always repaints.
    - **Refused, or a resource changed:** write `restart.requested`, call `TuiRunner.quit()`,
      `System.exit` after 1.5 s at the latest. Shutdown hooks restore the terminal, save
-     `DevState` and, when the restart marker exists, `app-state.bin` (see below).
+     `DevState` and, when the restart marker exists, `app-state.bin` (see below). An app whose
+     hooks take longer than 3 s is halted with a killed process's exit code, so that the
+     supervisor puts back the terminal.
 5. When the child exits, the supervisor decides:
    - restart marker present → relaunch;
    - exit code 0 → end the session;
