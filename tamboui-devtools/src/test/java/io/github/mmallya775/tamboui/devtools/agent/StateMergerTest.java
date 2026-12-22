@@ -1315,6 +1315,31 @@ class StateMergerTest {
         assertFalse(StateMerger.equal(fresh.snapshot, freshChild, last, lastChild, memo));
     }
 
+    static class Moved {
+        Object first = new int[] {1};
+        Slots second = new Slots();
+
+        Moved() {
+            second.a = first;
+        }
+    }
+
+    @Test
+    void anObjectMovedToAnotherFieldAndPointingAtItselfIsRestored() {
+        Moved old = new Moved();
+        StateCapture start = start(old);
+        old.first = old.second; // in place of the array it referred to...
+        old.second.a = old.second; // ...in both places
+        old.second = null;
+        StateSnapshot last = snapLast(start, old);
+
+        Moved fresh = new Moved();
+        Slots moved = fresh.second;
+        restore(roundTrip(start.snapshot), last, fresh);
+        assertSame(moved, fresh.first);
+        assertSame(moved, moved.a);
+    }
+
     static class CoupleList {
         List<Couple> couples = new ArrayList<>(List.of(new Couple("default", 1)));
         Couple first;

@@ -455,7 +455,12 @@ final class StateMerger {
             return known;
         }
         if (!pairsInProgress.add(key)) {
-            return KEEP;
+            // Usually the object being updated in place. But an object moved here that refers to
+            // itself from where the same other object was: that one stands for it here too.
+            Object standsFor = objectFor.get(lr.id());
+            return standsFor == null || standsFor == live.get(cr.id()) || (bv != ABSENT && !sameAsBase(cv, bv))
+                    ? KEEP
+                    : standsFor;
         }
         try {
             Object r = mergeValues(cv, lv, bv);
