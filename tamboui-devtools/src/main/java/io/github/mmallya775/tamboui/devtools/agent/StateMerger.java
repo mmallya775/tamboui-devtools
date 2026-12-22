@@ -674,9 +674,18 @@ final class StateMerger {
             if (objectFor.get(l.id) == live.get(c.id)) {
                 objectFor.remove(l.id); // paired with the object being replaced: create a new one
             }
+            if (l.kind == Kind.RECORD && sameShape(c, l)) {
+                replacedRecords.putIfAbsent(l.id, live.get(c.id));
+            }
         }
         return materialize(lv);
     }
+
+    /**
+     * By node of the last run, the record of this run it takes the place of: components that can't
+     * be restored keep that one's value, as when a record is updated.
+     */
+    private final Map<Integer, Object> replacedRecords = new HashMap<>();
 
     /** Writable JDK wrappers: refilling them writes through to what they wrap, which is fine. */
     private static boolean isWritableWrapper(String type) {
@@ -772,6 +781,9 @@ final class StateMerger {
         Node li = last.node(lr);
         Object target = live.get(ci.id);
         if (!tryPair(ci, li)) {
+            if (li.kind == Kind.RECORD && sameShape(ci, li)) {
+                replacedRecords.putIfAbsent(li.id, target);
+            }
             return ABSENT;
         }
         Object r = merge(cr, lr, bv);
@@ -1235,17 +1247,27 @@ final class StateMerger {
         RecordComponent[] components = type.getRecordComponents();
         Object[] args = new Object[components.length];
         Class<?>[] types = new Class<?>[components.length];
+        Object replaced = replacedRecords.get(n.id);
         for (int i = 0; i < components.length; i++) {
+            String name = components[i].getName();
             types[i] = components[i].getType();
-            Object value = null;
-            if (n.fields.containsKey(components[i].getName())) {
+            Field field = replaced == null
+                    ? null
+                    : StateCapture.fields(replaced.getClass()).get(name);
+            args[i] = defaultValue(types[i]);
+            if (field != null && assignable(types[i], field.get(replaced))) {
+                args[i] = field.get(replaced);
+            }
+            if (n.fields.containsKey(name)) {
                 try {
-                    value = materialize(n.fields.get(components[i].getName()));
+                    Object value = materialize(n.fields.get(name));
+                    if (assignable(types[i], value)) {
+                        args[i] = value;
+                    }
                 } catch (Unrestorable ignored) {
-                    value = null;
+                    // keeps the value above
                 }
             }
-            args[i] = assignable(types[i], value) ? value : defaultValue(types[i]);
         }
         Constructor<?> canonical = type.getDeclaredConstructor(types);
         canonical.setAccessible(true);

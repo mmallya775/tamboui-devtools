@@ -1232,6 +1232,27 @@ class StateMergerTest {
         assertSame(fresh.b, ((AtomicReference<?>) fresh.a).get());
     }
 
+    record Couple(Object left, Object right) {}
+
+    static class CoupleHolder {
+        Couple pair = new Couple("default", 1);
+        Couple first;
+    }
+
+    @Test
+    void aReplacedRecordKeepsTheComponentThatCantBeRestored() {
+        CoupleHolder old = new CoupleHolder();
+        StateCapture start = start(old);
+        old.first = old.pair; // the code's record moved, so the one in its place is another object
+        old.pair = new Couple(new Thread(() -> {}), 2);
+        StateSnapshot last = snapLast(start, old);
+
+        CoupleHolder fresh = new CoupleHolder();
+        restore(roundTrip(start.snapshot), last, fresh);
+        assertEquals(new Couple("default", 2), fresh.pair);
+        assertEquals(new Couple("default", 1), fresh.first);
+    }
+
     @Test
     void aCollectionWithAnItemThatCantBeRecreatedIsNeverHalfFilled() {
         List<Object> impossible = List.of(
@@ -1257,5 +1278,23 @@ class StateMergerTest {
             assertEquals(5, ((Slots) fresh.b).b, type);
             assertNull(((Slots) fresh.b).a, type);
         }
+    }
+
+    static class CoupleList {
+        List<Couple> couples = new ArrayList<>(List.of(new Couple("default", 1)));
+        Couple first;
+    }
+
+    @Test
+    void aReplacedRecordInAListKeepsTheComponentThatCantBeRestored() {
+        CoupleList old = new CoupleList();
+        StateCapture start = start(old);
+        old.first = old.couples.get(0);
+        old.couples.set(0, new Couple(new Thread(() -> {}), 2));
+        StateSnapshot last = snapLast(start, old);
+
+        CoupleList fresh = new CoupleList();
+        restore(roundTrip(start.snapshot), last, fresh);
+        assertEquals(List.of(new Couple("default", 2)), fresh.couples);
     }
 }
