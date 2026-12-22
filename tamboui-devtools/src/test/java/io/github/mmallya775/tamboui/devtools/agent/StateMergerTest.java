@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,7 +26,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -1124,5 +1127,55 @@ class StateMergerTest {
         restore(base, last, fresh);
         long allocated = threads.getCurrentThreadAllocatedBytes() - before;
         assertTrue(allocated < 64L * 1024 * 1024, "allocated " + allocated);
+    }
+
+    static class Slots {
+        Object a;
+        Object b;
+    }
+
+    @Test
+    void anAtomicReferenceInACycleStaysOneObject() {
+        Slots old = new Slots();
+        StateSnapshot base = snap(old);
+        AtomicReference<Object> atomic = new AtomicReference<>();
+        List<Object> list = new ArrayList<>();
+        list.add(atomic);
+        atomic.set(list);
+        old.a = atomic;
+        old.b = list;
+        StateSnapshot last = snap(old);
+
+        Slots fresh = new Slots();
+        restore(base, last, fresh);
+        assertSame(fresh.a, ((List<?>) fresh.b).get(0));
+        assertSame(fresh.b, ((AtomicReference<?>) fresh.a).get());
+    }
+
+    @Test
+    void aCollectionWithAnItemThatCantBeRecreatedIsNeverHalfFilled() {
+        List<Object> impossible = List.of(
+                new HashMap<>(Map.of("k", 1)).keySet(),
+                new ArrayList<>(List.of(1, 2)).subList(0, 1),
+                Collections.checkedList(new ArrayList<>(List.of("c")), String.class),
+                new ConcurrentHashMap<>(Map.of("k", 1)).keySet());
+        for (Object item : impossible) {
+            Slots old = new Slots();
+            StateSnapshot base = snap(old);
+            Slots inner = new Slots();
+            List<Object> list = new ArrayList<>(Arrays.asList(inner, item));
+            inner.a = list; // gets the list while it is being filled
+            inner.b = 5;
+            old.a = list;
+            old.b = inner;
+            StateSnapshot last = snap(old);
+
+            Slots fresh = new Slots();
+            restore(base, last, fresh);
+            String type = item.getClass().getName();
+            assertNull(fresh.a, type);
+            assertEquals(5, ((Slots) fresh.b).b, type);
+            assertNull(((Slots) fresh.b).a, type);
+        }
     }
 }

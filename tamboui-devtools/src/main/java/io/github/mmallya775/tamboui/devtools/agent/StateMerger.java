@@ -32,6 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Restores the state of the previous run into the objects of a freshly started app, as a three-way
@@ -984,7 +986,7 @@ final class StateMerger {
                 case MAP -> materializeMap(n);
                 case ARRAY -> materializeArray(n);
                 case VALUE -> register(n, deserialize(n.bytes));
-                case ATOMIC -> register(n, newAtomic(n.type, materialize(item(n, 0))));
+                case ATOMIC -> materializeAtomic(n);
                 case OPTIONAL -> {
                     enter(n);
                     try {
@@ -1043,7 +1045,10 @@ final class StateMerger {
                 case RECORD -> load(n.type).isRecord();
                 case VALUE -> true;
                 case LIST, SET, MAP ->
-                    !n.fields.containsKey(StateCapture.COMPARATOR) && !keyedByIdentity(n) && itemsRestorable(n);
+                    !n.fields.containsKey(StateCapture.COMPARATOR)
+                            && !keyedByIdentity(n)
+                            && recreatable(n)
+                            && itemsRestorable(n);
                 case ARRAY -> load(n.type).isArray() && itemsRestorable(n);
                 case ATOMIC, OPTIONAL -> itemsRestorable(n);
             };
@@ -1073,6 +1078,74 @@ final class StateMerger {
             }
         }
         return false;
+    }
+
+    /** Whether a collection of this class can be created: what {@link #newInstance} and {@link #rebuild} can. */
+    private boolean recreatable(Node n) throws ClassNotFoundException {
+        if (HASHED_ONCE.contains(n.type)) {
+            for (int i = 0; i < n.items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
+                if (n.items.get(i) instanceof Ref r && hashMayChange(objectFor.get(r.id()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (REBUILT.contains(n.type)) {
+            return true;
+        }
+        try {
+            containerConstructor(load(n.type));
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    private static final Set<String> HASHED_ONCE = Set.of(
+            "java.util.ImmutableCollections$Set12",
+            "java.util.ImmutableCollections$SetN",
+            "java.util.ImmutableCollections$Map1",
+            "java.util.ImmutableCollections$MapN");
+
+    /** The other classes {@link #rebuild} knows. */
+    private static final Set<String> REBUILT = Stream.concat(
+                    Stream.of(
+                            "java.util.Arrays$ArrayList",
+                            "java.util.ImmutableCollections$List12",
+                            "java.util.ImmutableCollections$ListN"),
+                    Stream.of(
+                                    "EmptyList",
+                                    "EmptySet",
+                                    "EmptyMap",
+                                    "SingletonList",
+                                    "SingletonSet",
+                                    "SingletonMap",
+                                    "UnmodifiableCollection",
+                                    "UnmodifiableList",
+                                    "UnmodifiableRandomAccessList",
+                                    "UnmodifiableSet",
+                                    "UnmodifiableSortedSet",
+                                    "UnmodifiableNavigableSet",
+                                    "UnmodifiableSequencedCollection",
+                                    "UnmodifiableSequencedSet",
+                                    "UnmodifiableMap",
+                                    "UnmodifiableSortedMap",
+                                    "UnmodifiableNavigableMap",
+                                    "UnmodifiableSequencedMap",
+                                    "SynchronizedCollection",
+                                    "SynchronizedList",
+                                    "SynchronizedRandomAccessList",
+                                    "SynchronizedSet",
+                                    "SynchronizedSortedSet",
+                                    "SynchronizedNavigableSet",
+                                    "SynchronizedMap",
+                                    "SynchronizedSortedMap",
+                                    "SynchronizedNavigableMap")
+                            .map("java.util.Collections$"::concat))
+            .collect(Collectors.toUnmodifiableSet());
+
+    private static Constructor<?> containerConstructor(Class<?> type) throws NoSuchMethodException {
+        return StateCapture.isJdk(type) ? type.getConstructor() : type.getDeclaredConstructor();
     }
 
     private boolean itemsRestorable(Node n) {
@@ -1250,10 +1323,7 @@ final class StateMerger {
                 || type.equals("java.util.ImmutableCollections$ListN")) {
             return nulls ? new ArrayList<>(items).stream().toList() : List.copyOf(items);
         }
-        if (type.equals("java.util.ImmutableCollections$Set12")
-                || type.equals("java.util.ImmutableCollections$SetN")
-                || type.equals("java.util.ImmutableCollections$Map1")
-                || type.equals("java.util.ImmutableCollections$MapN")) {
+        if (HASHED_ONCE.contains(type)) {
             // Hashed once and for all: not with elements whose fields the restore writes later.
             for (int i = 0; i < items.size(); i += n.kind == Kind.MAP ? 2 : 1) {
                 if (nulls || hashMayChange(items.get(i))) {
@@ -1356,7 +1426,7 @@ final class StateMerger {
             return null;
         }
         try {
-            Constructor<?> ctor = StateCapture.isJdk(type) ? type.getConstructor() : type.getDeclaredConstructor();
+            Constructor<?> ctor = containerConstructor(type);
             ctor.setAccessible(true);
             return (T) ctor.newInstance();
         } catch (ReflectiveOperationException | RuntimeException e) {
@@ -1397,12 +1467,22 @@ final class StateMerger {
         }
     }
 
+    private Object materializeAtomic(Node n) throws Unrestorable {
+        if (n.type.equals(AtomicReference.class.getName())) {
+            // Registered before its value, which may lead back to it (a cycle).
+            AtomicReference<Object> reference = new AtomicReference<>();
+            register(n, reference);
+            reference.set(materialize(item(n, 0)));
+            return reference;
+        }
+        return register(n, newAtomic(n.type, item(n, 0)));
+    }
+
     private static Object newAtomic(String type, Object value) throws Unrestorable {
         return switch (type) {
             case "java.util.concurrent.atomic.AtomicInteger" -> new AtomicInteger((Integer) value);
             case "java.util.concurrent.atomic.AtomicLong" -> new AtomicLong((Long) value);
             case "java.util.concurrent.atomic.AtomicBoolean" -> new AtomicBoolean((Boolean) value);
-            case "java.util.concurrent.atomic.AtomicReference" -> new AtomicReference<>(value);
             default -> throw new Unrestorable();
         };
     }
