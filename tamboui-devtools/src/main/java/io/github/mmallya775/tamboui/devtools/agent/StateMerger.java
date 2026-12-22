@@ -512,7 +512,7 @@ final class StateMerger {
                 }
             }
         }
-        if (!otherObject && equal(current, cv, last, lv, equalToLast)) {
+        if (!otherObject && equal(current, cv, last, lv, equalToLast) && sameObjects(cv, lv)) {
             if (cv instanceof Ref cr && lv instanceof Ref lr) {
                 tryPair(current.node(cr), last.node(lr));
             }
@@ -526,6 +526,44 @@ final class StateMerger {
         } catch (Unrestorable e) {
             return KEEP;
         }
+    }
+
+    /** Pairs of equal values known to hold {@link #sameObjects}. */
+    private final Set<Long> sameObjects = new HashSet<>();
+
+    /**
+     * Whether two equal values also hold objects that can stand for each other: where the app put an
+     * equal copy in place of an object it moved, the moved one must not end up in both places.
+     */
+    private boolean sameObjects(Object cv, Object lv) {
+        Set<Long> seen = new HashSet<>();
+        ArrayDeque<Object[]> work = new ArrayDeque<>();
+        work.add(new Object[] {cv, lv});
+        Object[] w;
+        while ((w = work.poll()) != null) {
+            if (!(w[0] instanceof Ref cr) || !(w[1] instanceof Ref lr)) {
+                continue;
+            }
+            long key = ((long) cr.id() << 32) | (lr.id() & 0xffffffffL);
+            if (sameObjects.contains(key) || !seen.add(key)) {
+                continue;
+            }
+            Node c = current.node(cr);
+            Node l = last.node(lr);
+            if (pairedElsewhere(c, l)) {
+                return false;
+            }
+            for (Map.Entry<String, Object> f : c.fields.entrySet()) {
+                work.add(new Object[] {f.getValue(), l.fields.get(f.getKey())});
+            }
+            if (!(c.items instanceof PrimitiveItems) && !unordered(c)) {
+                for (int i = 0; i < Math.min(c.items.size(), l.items.size()); i++) {
+                    work.add(new Object[] {c.items.get(i), l.items.get(i)});
+                }
+            }
+        }
+        sameObjects.addAll(seen);
+        return true;
     }
 
     /**

@@ -1357,4 +1357,25 @@ class StateMergerTest {
         restore(roundTrip(start.snapshot), last, fresh);
         assertEquals(List.of(new Couple("default", 2)), fresh.couples);
     }
+
+    static class TwoLists {
+        List<Item> list = new ArrayList<>(List.of(new Item("same")));
+        Object moved;
+    }
+
+    @Test
+    void anEqualCopyInPlaceOfAMovedObjectStaysAnotherObject() {
+        TwoLists old = new TwoLists();
+        StateCapture start = start(old);
+        old.moved = old.list.get(0);
+        old.list.set(0, new Item("same"));
+        StateSnapshot last = snapLast(start, old);
+
+        TwoLists fresh = new TwoLists();
+        Item item = fresh.list.get(0);
+        restore(roundTrip(start.snapshot), last, fresh);
+        assertSame(item, fresh.moved);
+        assertNotSame(fresh.moved, fresh.list.get(0));
+        assertEquals("same", fresh.list.get(0).name);
+    }
 }
